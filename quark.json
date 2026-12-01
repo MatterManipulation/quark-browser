@@ -1,0 +1,57 @@
+{
+  "id": "browser",
+  "title": "Browser",
+  "version": "0.5.1",
+  "kit": "2026.11.30.14",
+  "description": "Open a page with your agent and point to the part you mean.",
+  "window": {
+    "width": 1100,
+    "height": 760
+  },
+  "settingsPages": [
+    {
+      "id": "browser",
+      "title": "General"
+    },
+    {
+      "id": "sites",
+      "title": "Sites"
+    }
+  ],
+  "permissions": [
+    {
+      "id": "see",
+      "title": "See your tabs and read their pages"
+    },
+    {
+      "id": "use",
+      "title": "Open pages and act on them"
+    },
+    {
+      "id": "download",
+      "title": "Download files"
+    }
+  ],
+  "guides": [
+    {
+      "title": "Point an agent at something",
+      "body": "Choose **Add notes**, click a spot or drag an area, then write a note. Each note keeps a picture of that area. On a local development site, it also includes the component and source location if the app supplies them. The tray's add button puts the notes in a conversation's message box for you to send. Escape stops adding notes and keeps them."
+    },
+    {
+      "title": "Watch an agent work",
+      "body": "An agent's tabs open in the background. Click one to watch its actions below the address bar. The working banner goes away two seconds after the last call. Click or type in the page, including between calls, or choose **Take over**, to pause the agent until you choose **Resume**. Scrolling leaves the agent in control. **Inspect the page** also takes over. Close the agent's tabs when you're done."
+    },
+    {
+      "title": "What agents ask first",
+      "body": "Turn on **See your tabs and read their pages** and **Open pages and act on them** in Allowed actions. In **Asks before each change**, you're asked once before each action. In **Decides when to ask**, once per site: **Allow for this task**, **Always allow** or **Not now**. After a repeated request, **Block this site** replaces **Always allow**. **Works on its own** uses sites you haven't blocked. Reading never asks; uploading always asks on a card naming the site, field and files. Sites ask before using your camera, microphone, location or clipboard. Change saved answers in **Sites**."
+    },
+    {
+      "title": "Profiles, and tabs in other quarks",
+      "body": "Profiles keep separate sign-ins and history. Agents use **Default** unless you name another. Sign in within Browser to keep the account in that profile. You can add profiles, but can't remove **Default**. **Clear browsing data** signs the profile out and closes its tabs. A held tab's preview shows a picture and leaves the page here. Open it beside the conversation or in another quark's panel to use the live page. **Open in Browser** shows it here. **Mini player**, in More, floats the page, and **Back to tab** returns it."
+    },
+    {
+      "title": "Downloads, recordings and sizes",
+      "body": "Choose where your downloads go in settings. Agents need **Download files** in Allowed actions. Their downloads go to Browser's folder without being opened. **Record the page** makes a silent video of up to a minute. **Stop**, or **Save** at the limit, saves it with the downloads. In More, use **Page size** to check a layout (the size chip offers the same choices; **Custom…** asks for width and height), **Picture in picture** to float its video, or **Save a picture of the page…** for an image."
+    }
+  ]
+}

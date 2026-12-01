@@ -1,0 +1,208 @@
+// Reading a page: an agent's snapshot, pictures, waits and logs, and what
+// Browser's own window reads without taking a page from anyone.
+import type { WebCapture, WebHandle } from "@matter/sdk";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { exactSite } from "../addresses.js";
+import { commandFailed } from "../devtools/link.js";
+import { since } from "../devtools/mirror.js";
+import { metrics, otherFrames, outline } from "../devtools/reads.js";
+import { waitText } from "../devtools/steps.js";
+import { inSurface } from "../drawn.js";
+import { PageChanged, TimedOut } from "../failures.js";
+import { type At, agentReads, ownReads } from "./enter.js";
+import { type Inner, readScale } from "./inner.js";
+import {
+  type AgentActor,
+  PAGE_LIMITS,
+  type WebFind,
+  type WebPicture,
+  type WebRect,
+  type WebSnapshot,
+  type WebSnapshotOptions,
+  type WebWait,
+} from "./model.js";
+import { drawnOf, type Surface, until } from "./surface.js";
+
+const now = (surface: Surface) => SubscriptionRef.get(surface.record);
+
+/**
+ * A picture of the page that Matter takes, only while Matter's window is
+ * drawn on screen, of `area` (the page's CSS pixels) or all of it, over
+ * Matter's window colour where the page draws no background of its own, as
+ * the person sees it. `scale`: its pixels to one of the page's, which x and
+ * y take. Matter's `rect` is in the surface's pixels, where the page's area
+ * is drawn (`src/drawn.ts`), with its scale read right before.
+ */
+const picture = (inner: Inner, at: At, area?: WebRect, viewportWidth?: number) =>
+  Effect.gen(function* () {
+    const { backdrop } = yield* Ref.get(inner.theme);
+    const rect = area
+      ? yield* readScale(at.link, at.surface).pipe(
+          Effect.andThen(now(at.surface)),
+          Effect.map((record) => inSurface(area, drawnOf(record))),
+        )
+      : undefined;
+    const shot = (yield* at.command({
+      kind: "capture",
+      ...(rect
+        ? {
+            rect: {
+              x: Math.max(0, rect.x),
+              y: Math.max(0, rect.y),
+              width: Math.max(1, rect.width),
+              height: Math.max(1, rect.height),
+            },
+          }
+        : {}),
+      ...(backdrop ? { background: backdrop } : {}),
+    })) as WebCapture;
+    const pageWidth = area?.width ?? viewportWidth ?? shot.width;
+    return {
+      png: shot.data,
+      width: shot.width,
+      height: shot.height,
+      scale: Math.round((shot.width / Math.max(1, pageWidth)) * 100) / 100,
+    } satisfies WebPicture;
+  });
+
+/** The page's outline as `options` asks; while the page's own dialog waits,
+ * the dialog is what there is. */
+const read = (at: At, options: WebSnapshotOptions, waiting: boolean) =>
+  waiting
+    ? metrics(at.link).pipe(
+        Effect.map((viewport) => ({ lines: [], leftOut: { lines: 0, offscreen: 0 }, viewport })),
+      )
+    : outline(at.link, {
+        maxChars: PAGE_LIMITS.outlineChars,
+        ...(options.scope !== undefined ? { scope: options.scope } : {}),
+        ...(options.interactive ? { interactive: true } : {}),
+        ...(options.viewport ? { viewport: true } : {}),
+        ...(options.boxes ? { boxes: true } : {}),
+      });
+
+/** A read of a page, for an agent. */
+export const snapshot = (
+  inner: Inner,
+  handle: WebHandle,
+  options: WebSnapshotOptions,
+  actor: AgentActor,
+) =>
+  agentReads(inner, handle, actor, (at) =>
+    Effect.gen(function* () {
+      const { dialog } = (yield* now(at.surface)).mirror;
+      const page = yield* read(at, options, dialog !== undefined);
+      const [frames, screenshot] = yield* Effect.all(
+        [
+          dialog ? Effect.succeed([]) : otherFrames(at.link, exactSite),
+          options.screenshot
+            ? picture(inner, at, undefined, page.viewport.width)
+            : Effect.succeed(undefined),
+        ],
+        { concurrency: 2 },
+      );
+      const { facts, core, mirror } = yield* now(at.surface);
+      return {
+        url: facts.url,
+        title: facts.title,
+        document: core?.document ?? "",
+        lines: page.lines,
+        leftOut: page.leftOut,
+        viewport: page.viewport,
+        frames,
+        ...(dialog ? { dialog } : {}),
+        ...(options.consoleSince !== undefined
+          ? { console: [...since(mirror.console, options.consoleSince)] }
+          : {}),
+        consoleCursor: mirror.console.cursor,
+        ...(options.networkSince !== undefined
+          ? { network: [...since(mirror.network, options.networkSince)] }
+          : {}),
+        networkCursor: mirror.network.cursor,
+        ...(screenshot ? { screenshot } : {}),
+      } satisfies WebSnapshot;
+    }),
+  );
+
+/** A PNG of the page, or an area of it, only of `document` when given: a
+ * picture of a document that came since is no picture of that one. */
+const pictured = (inner: Inner, area?: WebRect, document?: string) => (at: At) =>
+  Effect.gen(function* () {
+    if (document !== undefined && at.record.core?.document !== document)
+      return yield* new PageChanged();
+    const shot = yield* picture(inner, at, area);
+    if (document !== undefined && (yield* now(at.surface)).core?.document !== document)
+      return yield* new PageChanged();
+    return shot;
+  });
+
+/** A picture for an agent. */
+export const capture = (
+  inner: Inner,
+  handle: WebHandle,
+  actor: AgentActor,
+  area?: WebRect,
+  document?: string,
+) => agentReads(inner, handle, actor, pictured(inner, area, document));
+
+/** A picture for Browser's own window: a note's. */
+export const ownPicture = (inner: Inner, handle: WebHandle, area?: WebRect, document?: string) =>
+  ownReads(inner, handle, pictured(inner, area, document));
+
+/** Waits until the page has loaded, or its text shows or goes, at most
+ * `timeoutMs`; what didn't come in time fails. */
+export const waitFor = (inner: Inner, handle: WebHandle, wait: WebWait, actor: AgentActor) =>
+  agentReads(inner, handle, actor, ({ surface, link }) =>
+    Effect.gen(function* () {
+      const ms = Math.min(wait.timeoutMs ?? 10_000, PAGE_LIMITS.waitMs);
+      if (wait.load || (!wait.text && !wait.gone)) {
+        const loaded = yield* until(surface, (record) => !record.facts.loading).pipe(
+          Effect.timeoutOption(ms),
+        );
+        if (Option.isNone(loaded)) return yield* new TimedOut();
+      }
+      if (wait.text || wait.gone) {
+        // The document it waited in going is its text not having come.
+        const met = yield* waitText(link, wait, ms).pipe(
+          Effect.catchIf(commandFailed, () => Effect.succeed(false)),
+        );
+        if (!met) return yield* new TimedOut();
+      }
+      return { url: (yield* now(surface)).facts.url };
+    }),
+  );
+
+/** The page's console and network after `cursor`, and the cursors to read on from. */
+export const logs = (inner: Inner, handle: WebHandle, actor: AgentActor, cursor: number) =>
+  agentReads(inner, handle, actor, ({ surface }) =>
+    now(surface).pipe(
+      Effect.map(({ mirror }) => ({
+        console: since(mirror.console, cursor),
+        consoleCursor: mirror.console.cursor,
+        network: since(mirror.network, cursor),
+        networkCursor: mirror.network.cursor,
+      })),
+    ),
+  );
+
+/** Find in page, for Browser's window. */
+export const find = (inner: Inner, handle: WebHandle, find: WebFind) =>
+  ownReads(inner, handle, (at) =>
+    Effect.asVoid(
+      at.command(
+        find.kind === "find"
+          ? {
+              kind: "find",
+              text: find.text,
+              ...(find.forward !== undefined ? { forward: find.forward } : {}),
+              ...(find.next !== undefined ? { next: find.next } : {}),
+            }
+          : { kind: "stop-find", ...(find.keep !== undefined ? { keep: find.keep } : {}) },
+      ),
+    ),
+  );
+
+export const zoom = (inner: Inner, handle: WebHandle, factor: number) =>
+  ownReads(inner, handle, (at) => Effect.asVoid(at.command({ kind: "zoom", factor })));

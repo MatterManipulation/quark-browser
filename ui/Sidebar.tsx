@@ -1,0 +1,283 @@
+// Every open tab, by profile, with a search that narrows them as the person
+// types. While the sidebar is out the tabs live here alone; put away, they
+// go across the top. With Browser on more than one computer, each computer's
+// tabs are a block under its name, as last read and quiet while it is away:
+// they open, and take no act.
+import type { Everywhere } from "@matter/sdk/window";
+import { OnEach, useCall, useEverywhere, useNavigate, useUnreached } from "@matter/sdk/window";
+import { Button, ProblemNotice, SearchField, Tooltip, useSidebar } from "@matter/ui";
+import { useState } from "react";
+import { tabSite, titleOf } from "../src/addresses.js";
+import { byProfile, type Profile, sentence } from "../src/model.js";
+import { browserService } from "../src/service.js";
+import type { BrowserView, TabView } from "../src/view.js";
+import { profileTone } from "./format.js";
+import { AgentMark, Favicon, Icon } from "./icons.js";
+import { NewTab } from "./NewTab.js";
+import { RecordingMark } from "./Recording.js";
+import { TabActions } from "./TabActions.js";
+import type { views } from "./views.js";
+
+interface Group {
+  key: string;
+  name: string;
+  tone: ReturnType<typeof profileTone>;
+  tabs: TabView[];
+}
+
+export function groupsOf(
+  tabs: readonly TabView[],
+  profiles: readonly Profile[],
+  query: string,
+): Group[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = tabs.filter((tab) => {
+    const haystack = `${tab.title} ${tab.url}`.toLowerCase();
+    return words.every((word) => haystack.includes(word));
+  });
+  return byProfile(shown, profiles).map((group) => ({
+    key: group.profile,
+    name: group.name,
+    tone: profileTone(profiles, group.profile),
+    tabs: group.tabs,
+  }));
+}
+
+export function Sidebar({
+  tabs,
+  profiles,
+  front,
+  onPick,
+  onClose,
+  onNew,
+}: {
+  tabs: readonly TabView[];
+  profiles: readonly Profile[];
+  front: string | undefined;
+  onPick(id: string): void;
+  onClose(id: string): void;
+  onNew(): void;
+}) {
+  const [query, setQuery] = useState("");
+  // A pick puts a drawer lying over the page away, the focus going on to it.
+  const { picked } = useSidebar();
+  const everywhere = useEverywhere(browserService.view);
+  const unreached = useUnreached();
+  const isAway = ({ on }: { on: string }) => unreached.some((each) => each.on === on);
+  const create = () => {
+    onNew();
+    picked();
+  };
+  const own = (away: boolean) => (
+    <Tabs
+      tabs={tabs}
+      profiles={profiles}
+      front={front}
+      query={query}
+      away={away}
+      onPick={onPick}
+      onClose={onClose}
+    />
+  );
+  return (
+    <nav className="browser-sidebar" aria-label="Tabs by profile">
+      <div className="browser-sidebar-head">
+        {/* Escape empties it first, as the kit's search does. */}
+        <SearchField
+          variant="quiet"
+          className="browser-sidebar-search"
+          label="Search tabs"
+          value={query}
+          onValue={setQuery}
+        />
+        <NewTab onNew={create} />
+      </div>
+      {everywhere.every((computer) => computer.own) ? (
+        own(false)
+      ) : (
+        <OnEach
+          of={everywhere.map(started)}
+          beside={(computer) =>
+            !isAway(computer) && <NewTabOn name={computer.name} {...(computer.own && { create })} />
+          }
+        >
+          {(computer) =>
+            computer.own ? (
+              own(isAway(computer))
+            ) : (
+              <TabsThere
+                view={computer.value as BrowserView}
+                query={query}
+                away={isAway(computer)}
+              />
+            )
+          }
+        </OnEach>
+      )}
+    </nav>
+  );
+}
+
+/** A computer whose Browser hasn't its tabs yet reads as being read, so
+ * OnEach says it waits. */
+function started(computer: Everywhere<BrowserView>): Everywhere<BrowserView> {
+  const { read } = computer;
+  return read.state === "ready" && !read.value.ready
+    ? { ...computer, read: { state: "reading" } }
+    : computer;
+}
+
+/** A computer's heading's New tab, on it: the window's own computer's is the
+ * window's (`create`); another's opens there asking for one, as the palette's
+ * does. */
+function NewTabOn({ name, create }: { name: string; create?: () => void }) {
+  const navigate = useNavigate<typeof views>();
+  const { picked } = useSidebar();
+  const there = () => {
+    navigate("browse", { new: true });
+    picked();
+  };
+  return (
+    <Tooltip label={`New tab on ${name}`}>
+      <Button
+        type="button"
+        size="xs"
+        onClick={create ?? there}
+        icon={<Icon name="plus" size={12} />}
+      />
+    </Tooltip>
+  );
+}
+
+/** Another computer's tabs: a press opens one there, through the kit, and
+ * its close acts there. */
+function TabsThere({ view, query, away }: { view: BrowserView; query: string; away: boolean }) {
+  const navigate = useNavigate<typeof views>();
+  const closing = useCall(browserService.close);
+  return (
+    <>
+      <ProblemNotice problem={closing.problem} />
+      <Tabs
+        tabs={view.tabs}
+        profiles={view.profiles}
+        front={undefined}
+        query={query}
+        away={away}
+        onPick={(id) => navigate("browse", { tab: id })}
+        onClose={(id) => void closing.run({ id })}
+      />
+    </>
+  );
+}
+
+/** One computer's tabs, by profile. */
+function Tabs({
+  tabs,
+  profiles,
+  front,
+  query,
+  away,
+  onPick,
+  onClose,
+}: {
+  tabs: readonly TabView[];
+  profiles: readonly Profile[];
+  front: string | undefined;
+  query: string;
+  /** Its computer isn't reached: these are its last read, quiet, and only
+   * open, and a search doesn't look among them. */
+  away: boolean;
+  onPick(id: string): void;
+  onClose(id: string): void;
+}) {
+  const { picked } = useSidebar();
+  const groups = groupsOf(tabs, profiles, query);
+  if (away && (groups.length === 0 || query.trim())) return null;
+  return (
+    <>
+      {groups.length === 0 && (
+        <p className="browser-sidebar-empty">{query ? "No tab matches." : "No tabs open."}</p>
+      )}
+      {groups.map((group) => (
+        <section
+          key={group.key}
+          className="browser-sidebar-group"
+          data-hue={group.tone.kind === "named" ? group.tone.hue : undefined}
+          aria-label={group.name}
+        >
+          {/* With one profile there is nothing to tell apart: no heading. */}
+          {profiles.length > 1 && (
+            <h3>
+              <span className="browser-profile-dot" />
+              {group.name}
+            </h3>
+          )}
+          <ul>
+            {group.tabs.map((tab) => {
+              const title = titleOf(tab.title, tab.url);
+              // A title that is the address already says its site.
+              const site = title.startsWith(tabSite(tab.url)) ? "" : tabSite(tab.url);
+              return (
+                <TabActions key={tab.id} tab={tab} close={away ? undefined : () => onClose(tab.id)}>
+                  {(target) => (
+                    <li
+                      {...target}
+                      data-away={away || undefined}
+                      className={`${tab.id === front ? "front" : ""}${tab.driver.kind === "agent" ? " agent" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        className="browser-sidebar-tab"
+                        aria-current={tab.id === front ? "page" : undefined}
+                        title={tab.url}
+                        onClick={() => {
+                          onPick(tab.id);
+                          picked();
+                        }}
+                      >
+                        {tab.driver.kind === "agent" ? (
+                          <AgentMark
+                            label={`${tab.driver.agent.name} is working here`}
+                            live={!away && tab.agentAt === "acting"}
+                          />
+                        ) : (
+                          <Favicon src={tab.icon} />
+                        )}
+                        {tab.driver.kind === "agent" ? (
+                          <span className="browser-agent-label">
+                            <span className="browser-sidebar-title">{title}</span>
+                            <span className="browser-agent-name">
+                              {sentence(tab.driver.agent.name)}
+                            </span>
+                          </span>
+                        ) : (
+                          <>
+                            <span className="browser-sidebar-title">{title}</span>
+                            {site && <span className="browser-sidebar-site">{site}</span>}
+                          </>
+                        )}
+                        {tab.recording && <RecordingMark />}
+                      </button>
+                      {!away && (
+                        <Tooltip label="Close tab">
+                          <Button
+                            type="button"
+                            className="browser-sidebar-close"
+                            size="xs"
+                            aria-label={`Close ${title}`}
+                            onClick={() => onClose(tab.id)}
+                            icon={<Icon name="close" size={12} />}
+                          />
+                        </Tooltip>
+                      )}
+                    </li>
+                  )}
+                </TabActions>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+    </>
+  );
+}

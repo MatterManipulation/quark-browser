@@ -1,0 +1,309 @@
+// What a page's own DevTools events have said, kept as one immutable value
+// that each event folds into (`heard`): its dialog, console and network, the
+// passkey and full-screen words Browser's guards send, and what Browser set
+// up in the document it shows. Pure: the page's record holds it.
+import {
+  PAGE_LIMITS,
+  type WebConsoleEntry,
+  type WebNetworkEntry,
+  type WebPageDialog,
+} from "../pages/model.js";
+import {
+  FULLSCREEN_OFF,
+  FULLSCREEN_ON,
+  PASSKEY_ASKED,
+  PASSKEY_ENDED,
+  PROMPT_ASKED,
+} from "./guards.js";
+
+/** Documents whose status a page keeps, the latest. */
+const STATUSES_KEPT = 20;
+/** Requests going out kept at once: one that never ends (a stream, a long
+ * poll) is forgotten once this many came after it, and its end says nothing. */
+const REQUESTS_KEPT = 500;
+
+/** The newest entries of many, each numbered in order, so a reader asks only
+ * for what came after the last it read. */
+export interface Log<T extends { seq: number }> {
+  readonly entries: readonly T[];
+  /** The last number given: what a reader asks after next time. */
+  readonly cursor: number;
+}
+const emptyLog = { entries: [], cursor: 0 } as const;
+
+const logged = <T extends { seq: number }>(
+  log: Log<T>,
+  entry: Omit<T, "seq">,
+  kept: number,
+): Log<T> => ({
+  entries: [...log.entries, { ...entry, seq: log.cursor + 1 } as T].slice(-kept),
+  cursor: log.cursor + 1,
+});
+
+/** The entries after `seq`. */
+export const since = <T extends { seq: number }>(log: Log<T>, seq: number): readonly T[] =>
+  log.entries.filter((entry) => entry.seq > seq);
+
+export interface Mirror {
+  readonly console: Log<WebConsoleEntry>;
+  readonly network: Log<WebNetworkEntry>;
+  /** Requests going out, until their response: what the network log says of them. */
+  readonly requests: ReadonlyMap<string, { method: string; url: string; type: string }>;
+  /** The server's status for each document the page loaded lately, by its address. */
+  readonly statuses: ReadonlyMap<string, number>;
+  /** The page's own dialog, while it waits for an answer. */
+  readonly dialog?: WebPageDialog;
+  /** A passkey request of the page's waits (PASSKEY_GUARD says so). */
+  readonly passkey: boolean;
+  /** The page is in full screen (FULLSCREEN says so). */
+  readonly fullscreen: boolean;
+  /** The prompt the page asked last, which got no answer. */
+  readonly prompted?: { message: string; defaultText?: string };
+  /** The window of its own the page opened last (a sign-in, say). */
+  readonly opened?: { url: string };
+  /** Browser's isolated world in the document shown, once made. */
+  readonly world?: number;
+  /** The accessibility domain is on for the document shown. */
+  readonly accessibility: boolean;
+  /** Browser's script painting a plain page white in new documents, by its id. */
+  readonly white?: { id: string };
+}
+
+export const emptyMirror: Mirror = {
+  console: emptyLog,
+  network: emptyLog,
+  requests: new Map(),
+  statuses: new Map(),
+  passkey: false,
+  fullscreen: false,
+  accessibility: false,
+};
+
+/** A new document, or a new guest, forgets what was the last one's: its
+ * dialog, its world, what it asked. Its logs go on. */
+export const newDocument = (mirror: Mirror): Mirror => ({
+  console: mirror.console,
+  network: mirror.network,
+  requests: new Map(),
+  statuses: mirror.statuses,
+  passkey: false,
+  fullscreen: false,
+  accessibility: false,
+  ...(mirror.white ? { white: mirror.white } : {}),
+});
+
+/** A new guest keeps nothing Browser set up in the last: its white script is gone too. */
+export const newGuest = (mirror: Mirror): Mirror => {
+  const { white: _white, ...rest } = newDocument(mirror);
+  return rest;
+};
+
+const cut = (text: string) =>
+  text.length > PAGE_LIMITS.entryChars ? `${text.slice(0, PAGE_LIMITS.entryChars)}…` : text;
+
+/** A URL as logs show it: without its query or fragment, which can hold tokens. */
+export function withoutQuery(url: string): string {
+  try {
+    const parsed = new URL(url);
+    // An address with no origin of its own (data:, blob:) is its scheme and a start.
+    if (parsed.origin === "null") return `${parsed.protocol}${parsed.pathname}`.slice(0, 80);
+    return `${parsed.origin}${parsed.pathname}`.slice(0, 500);
+  } catch {
+    return url.slice(0, 500);
+  }
+}
+
+/** Whether a DevTools event says the main frame's load ended. */
+export const loadEnded = (method: string) => method === "Page.loadEventFired";
+
+type Params = Readonly<Record<string, unknown>>;
+const DIALOG_KINDS = ["alert", "confirm", "prompt", "beforeunload"] as const;
+
+/** What Browser's guards say through the console: Browser's own word, never a log. */
+function guardSaid(mirror: Mirror, args: readonly { value?: unknown }[]): Mirror | undefined {
+  const said = args[0]?.value;
+  if (said === PASSKEY_ASKED || said === PASSKEY_ENDED)
+    return { ...mirror, passkey: said === PASSKEY_ASKED };
+  if (said === FULLSCREEN_ON || said === FULLSCREEN_OFF)
+    return { ...mirror, fullscreen: said === FULLSCREEN_ON };
+  if (said !== PROMPT_ASKED) return undefined;
+  let asked: { message?: unknown; defaultText?: unknown } = {};
+  try {
+    const parsed: unknown = JSON.parse(String(args[1]?.value));
+    if (typeof parsed === "object" && parsed !== null) asked = parsed;
+  } catch {
+    // Its words didn't parse: a prompt was asked all the same.
+  }
+  return {
+    ...mirror,
+    prompted: {
+      message: cut(String(asked.message ?? "")),
+      ...(asked.defaultText ? { defaultText: cut(String(asked.defaultText)) } : {}),
+    },
+  };
+}
+
+function consoleCalled(mirror: Mirror, p: Params, at: number): Mirror {
+  const args = Array.isArray(p.args) ? (p.args as { value?: unknown; description?: string }[]) : [];
+  const guard = guardSaid(mirror, args);
+  if (guard) return guard;
+  const type = String(p.type);
+  const text = args
+    .map((arg) =>
+      typeof arg.value === "string" ? arg.value : (arg.description ?? String(arg.value ?? "")),
+    )
+    .join(" ");
+  const frame = (p.stackTrace as { callFrames?: { url?: string; lineNumber?: number }[] })
+    ?.callFrames?.[0];
+  const level =
+    type === "error" || type === "assert"
+      ? "error"
+      : type === "warning"
+        ? "warning"
+        : type === "debug"
+          ? "debug"
+          : "info";
+  return {
+    ...mirror,
+    console: logged(
+      mirror.console,
+      {
+        at,
+        level,
+        text: cut(text),
+        ...(frame?.url
+          ? { source: `${withoutQuery(frame.url)}:${(frame.lineNumber ?? 0) + 1}` }
+          : {}),
+      },
+      PAGE_LIMITS.consoleEntries,
+    ),
+  };
+}
+
+function exceptionThrown(mirror: Mirror, p: Params, at: number): Mirror {
+  const details = p.exceptionDetails as
+    | { text?: string; exception?: { description?: string }; url?: string; lineNumber?: number }
+    | undefined;
+  return {
+    ...mirror,
+    console: logged(
+      mirror.console,
+      {
+        at,
+        level: "error",
+        text: cut(details?.exception?.description ?? details?.text ?? "An error"),
+        ...(details?.url
+          ? { source: `${withoutQuery(details.url)}:${(details.lineNumber ?? 0) + 1}` }
+          : {}),
+      },
+      PAGE_LIMITS.consoleEntries,
+    ),
+  };
+}
+
+/** The server's answer for a document, for what a navigation reached. */
+function documentStatus(mirror: Mirror, p: Params): Mirror {
+  const response = p.response as { url?: unknown; status?: unknown } | undefined;
+  if (p.type !== "Document" || typeof response?.url !== "string") return mirror;
+  if (typeof response.status !== "number") return mirror;
+  const statuses = new Map(mirror.statuses);
+  statuses.delete(response.url);
+  statuses.set(response.url, response.status);
+  return { ...mirror, statuses: new Map([...statuses].slice(-STATUSES_KEPT)) };
+}
+
+/** A request's end, as the network log keeps it. */
+function requestEnded(
+  mirror: Mirror,
+  p: Params,
+  at: number,
+  how: { status: number } | { failed: string },
+): Mirror {
+  const id = typeof p.requestId === "string" ? p.requestId : undefined;
+  const sent = id === undefined ? undefined : mirror.requests.get(id);
+  if (id === undefined || !sent) return mirror;
+  const requests = new Map(mirror.requests);
+  requests.delete(id);
+  return {
+    ...mirror,
+    requests,
+    network: logged(mirror.network, { at, ...sent, ...how }, PAGE_LIMITS.networkEntries),
+  };
+}
+
+/** `mirror` once the page's own dialog opened. */
+function dialogOpening(mirror: Mirror, p: Params): Mirror {
+  const type = String(p.type);
+  const kind = DIALOG_KINDS.find((each) => each === type) ?? "alert";
+  return {
+    ...mirror,
+    dialog: {
+      kind,
+      message: cut(String(p.message ?? "")),
+      ...(typeof p.defaultPrompt === "string" && p.defaultPrompt
+        ? { defaultText: cut(p.defaultPrompt) }
+        : {}),
+    },
+  };
+}
+
+/** `mirror` once the page sent a request, kept until it ends. */
+function requestSent(mirror: Mirror, p: Params): Mirror {
+  const request = p.request as { method?: string; url?: string } | undefined;
+  if (typeof p.requestId !== "string" || !request?.url) return mirror;
+  const requests = new Map(mirror.requests).set(p.requestId, {
+    method: String(request.method ?? "GET"),
+    url: withoutQuery(request.url),
+    type: String(p.type ?? "Other"),
+  });
+  return { ...mirror, requests: new Map([...requests].slice(-REQUESTS_KEPT)) };
+}
+
+/** `mirror` after a DevTools event of the page's own, heard at `at`: the
+ * same value when the event says nothing new, so the page's record stays. */
+export function heard(
+  mirror: Mirror,
+  method: string,
+  params: Params | undefined,
+  at: number,
+): Mirror {
+  const p = params ?? {};
+  switch (method) {
+    case "Page.javascriptDialogOpening":
+      return dialogOpening(mirror, p);
+    case "Page.javascriptDialogClosed": {
+      if (!mirror.dialog) return mirror;
+      const { dialog: _dialog, ...rest } = mirror;
+      return rest;
+    }
+    case "Page.windowOpen": {
+      // A window with features of its own is a popup the page keeps (a
+      // sign-in, say); a link's new tab comes to Browser as a tab of its own.
+      const features = Array.isArray(p.windowFeatures) ? p.windowFeatures : [];
+      return typeof p.url === "string" && features.length
+        ? { ...mirror, opened: { url: p.url } }
+        : mirror;
+    }
+    case "Runtime.executionContextsCleared": {
+      if (mirror.world === undefined) return mirror;
+      const { world: _world, ...rest } = mirror;
+      return rest;
+    }
+    case "Runtime.consoleAPICalled":
+      return consoleCalled(mirror, p, at);
+    case "Runtime.exceptionThrown":
+      return exceptionThrown(mirror, p, at);
+    case "Network.requestWillBeSent":
+      return requestSent(mirror, p);
+    case "Network.responseReceived": {
+      const response = p.response as { status?: number } | undefined;
+      return requestEnded(documentStatus(mirror, p), p, at, {
+        status: Number(response?.status ?? 0),
+      });
+    }
+    case "Network.loadingFailed":
+      return requestEnded(mirror, p, at, { failed: cut(String(p.errorText ?? "failed")) });
+    default:
+      return mirror;
+  }
+}

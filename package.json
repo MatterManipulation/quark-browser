@@ -1,0 +1,34 @@
+{
+  "name": "browser",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "description": "Browser: web pages a person and agents work on together, for Matter.",
+  "scripts": {
+    "typecheck": "matter-quark check",
+    "test": "matter-quark test",
+    "check": "biome check .",
+    "validate": "npm run typecheck && npm test && npm run check"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": ">=12",
+      "onFail": "error"
+    }
+  },
+  "dependencies": {
+    "better-sqlite3": "13.0.3"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.6",
+    "@types/better-sqlite3": "9.6.0"
+  },
+  "allowScripts": {
+    "esbuild": true,
+    "fsevents": false,
+    "koffi": false,
+    "better-sqlite3": false
+  }
+}

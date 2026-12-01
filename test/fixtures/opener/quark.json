@@ -1,0 +1,7 @@
+{
+  "id": "browser-opener",
+  "title": "Opener",
+  "version": "1.0.0",
+  "kit": "2026.11.11.08",
+  "description": "Opens a page through Browser's contract, for Browser's tests: an agent behind another quark's open."
+}

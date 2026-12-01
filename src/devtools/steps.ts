@@ -1,0 +1,557 @@
+// What Browser does on a page: each step aimed and checked right before it
+// goes, done as real input the page sees.
+import * as Effect from "effect/Effect";
+import { forInput, fromLayoutViewport, inDocument, middleOf } from "../drawn.js";
+import {
+  BadInput,
+  BadValue,
+  CantTypeHere,
+  EditRefused,
+  FocusMoved,
+  LandedElsewhere,
+  NoOption,
+  NotSelect,
+  NoVideo,
+  PointOutside,
+  TargetCovered,
+  TargetHidden,
+  Unreachable,
+} from "../failures.js";
+import type { EditAction } from "../model.js";
+import type { Box } from "../outline.js";
+import type { Point, WebAction, WebWait } from "../pages/model.js";
+import {
+  CONTAINS,
+  COVERING,
+  DISABLED,
+  EDIT,
+  EDIT_WORDS,
+  EDITING,
+  FOCUS,
+  HELD_BACK,
+  LANDED,
+  LANDED_ON,
+  NOTE_LANDING,
+  PICKS_FILE,
+  PICTURE_IN_PICTURE,
+  QUIET,
+  SELECT_VALUES,
+  SELECT_WORD,
+  VALUE_FORMS,
+  WAIT_FOR,
+} from "./functions.js";
+import { FULLSCREEN_EXIT, PASSKEY_STOP } from "./guards.js";
+import {
+  KEYS,
+  MODIFIER_BITS,
+  modifierBits,
+  SCROLL_AFTER,
+  SCROLL_KEY_WAIT_MS,
+  SCROLL_KEYS,
+  SCROLL_STATE,
+} from "./keys.js";
+import {
+  call,
+  commandFailed,
+  DialogOpened,
+  documentOf,
+  evaluate,
+  type Link,
+  objectOf,
+  viewport,
+} from "./link.js";
+import { describe } from "./reads.js";
+
+/** The element the page draws at a point of its view, as DevTools' hit
+ * test finds it in its document (`src/drawn.ts`). */
+const nodeAt = Effect.fn(function* (link: Link, point: Point) {
+  const at = inDocument(point, yield* viewport(link));
+  const { backendNodeId } = yield* link
+    .send<{ backendNodeId: number }>("DOM.getNodeForLocation", {
+      x: Math.round(at.x),
+      y: Math.round(at.y),
+      includeUserAgentShadowDOM: false,
+    })
+    // It has none there to give: a closed shadow root, a point it can't reach.
+    .pipe(Effect.catchIf(commandFailed, () => new Unreachable()));
+  return backendNodeId;
+});
+
+/** What is drawn over an element, as the page names it, else by its words
+ * or its component's, else its tag. */
+const coveredBy = Effect.fn(function* (link: Link, hit: number, over: string) {
+  const covering = yield* describe(link, hit);
+  if (covering.name) return `${covering.role} "${covering.name}"`;
+  const said = yield* call<{ words?: string; within?: string; tag?: string }>(
+    link,
+    over,
+    COVERING,
+  ).pipe(Effect.catchIf(commandFailed, () => Effect.succeed(undefined)));
+  return said?.words ? `"${said.words}"${said.within ? `, in ${said.within}` : ""}` : said?.tag;
+});
+
+/**
+ * The point an action on `node` aims at, checked right before it goes: the
+ * element brought into view, its box and middle in the viewport, and that
+ * middle hitting it or something inside it, not something over it.
+ */
+export const aim = Effect.fn(function* (link: Link, node: number) {
+  // One Chromium can't scroll to or measure is found hidden below.
+  yield* link
+    .send("DOM.scrollIntoViewIfNeeded", { backendNodeId: node })
+    .pipe(Effect.catchIf(commandFailed, () => Effect.void));
+  const { quads } = yield* link
+    .send<{ quads: number[][] }>("DOM.getContentQuads", { backendNodeId: node })
+    .pipe(Effect.catchIf(commandFailed, () => Effect.succeed({ quads: [] as number[][] })));
+  const quad = quads.find((each) => each.length === 8);
+  if (!quad) return yield* new TargetHidden();
+  const xs = [quad[0], quad[2], quad[4], quad[6]] as number[];
+  const ys = [quad[1], quad[3], quad[5], quad[7]] as number[];
+  const box: Box = {
+    x: Math.min(...xs),
+    y: Math.min(...ys),
+    width: Math.max(...xs) - Math.min(...xs),
+    height: Math.max(...ys) - Math.min(...ys),
+  };
+  const point = middleOf(box);
+  const view = yield* viewport(link);
+  if (
+    box.width < 1 ||
+    box.height < 1 ||
+    point.x < 0 ||
+    point.y < 0 ||
+    point.x > view.clientWidth ||
+    point.y > view.clientHeight
+  )
+    return yield* new TargetHidden();
+  const hit = yield* nodeAt(link, point);
+  if (hit !== node) {
+    const [target, over] = yield* Effect.all([objectOf(link, node), objectOf(link, hit)], {
+      concurrency: 2,
+    });
+    // The element drawn there is the target when either holds the other: a
+    // part of it (a link's words), or the field a part of which is the
+    // target (a date's day box, inside its field).
+    const same =
+      (yield* call<boolean>(link, target, CONTAINS, [{ objectId: over }])) ||
+      (yield* call<boolean>(link, over, CONTAINS, [{ objectId: target }]));
+    if (!same) {
+      const by = yield* coveredBy(link, hit, over);
+      return yield* new TargetCovered(by ? { by } : {});
+    }
+  }
+  return { ...point, box, hit };
+});
+
+/** A point given as such, checked to be in the viewport. */
+export const within = Effect.fn(function* (link: Link, point: Point) {
+  const view = yield* viewport(link);
+  if (point.x > view.clientWidth || point.y > view.clientHeight)
+    return yield* new PointOutside({
+      width: Math.round(view.clientWidth),
+      height: Math.round(view.clientHeight),
+    });
+  return point;
+});
+
+/** The field that held a form back from a submit by clicking `node`, or by
+ * Enter in it (`byEnter`), and what the browser said of it; else nothing. */
+export const heldBack = Effect.fn(function* (link: Link, node: number, byEnter: boolean) {
+  const found = yield* call<{ field: string; message: string } | null>(
+    link,
+    yield* objectOf(link, node),
+    HELD_BACK,
+    [byEnter],
+  );
+  return found && typeof found.field === "string" && typeof found.message === "string"
+    ? { field: found.field.slice(0, 80), message: found.message.slice(0, 200) }
+    : undefined;
+});
+
+/** Whether a click on the element opens the system's file picker. */
+export const picksFile = Effect.fn(function* (link: Link, node: number) {
+  return yield* call<boolean>(link, yield* objectOf(link, node), PICKS_FILE);
+});
+
+/** Whether the page disabled the element, so input would do nothing. */
+export const disabled = Effect.fn(function* (link: Link, node: number) {
+  return yield* call<boolean>(link, yield* objectOf(link, node), DISABLED);
+});
+
+/** Whether the page's DOM had no change for `quietMs` before `capMs` passed.
+ * Watched in the page, not polled; a page that went meanwhile wasn't quiet. */
+export const quiet = (link: Link, quietMs: number, capMs: number) =>
+  Effect.gen(function* () {
+    const document = yield* documentOf(link);
+    if (!document) return false;
+    return yield* call<boolean>(link, document, QUIET, [quietMs, capMs], { awaitPromise: true });
+  }).pipe(Effect.catchIf(commandFailed, () => Effect.succeed(false)));
+
+/** Waits in the page, without polling, for its text to show or go, up to `ms`. */
+export const waitText = Effect.fn(function* (link: Link, until: WebWait, ms: number) {
+  const document = yield* documentOf(link);
+  if (!document) return false;
+  return yield* call<boolean>(
+    link,
+    document,
+    WAIT_FOR,
+    [until.text ?? null, until.gone ?? null, ms],
+    {
+      awaitPromise: true,
+    },
+  );
+});
+
+/** One input event, answered once the page took it, or refused as a dialog
+ * it opened holds the page. */
+const input = Effect.fn(function* (
+  link: Link,
+  method: "Input.dispatchMouseEvent" | "Input.dispatchKeyEvent",
+  params: object,
+) {
+  if ((yield* link.mirror).dialog) return yield* new DialogOpened();
+  yield* Effect.raceFirst(link.send(method, params), link.dialogOpened);
+});
+
+/** A mouse event at a point of the page's view, where its input takes it
+ * (`src/drawn.ts`). */
+const mouse = (link: Link, type: string, point: Point, extra: Record<string, unknown> = {}) =>
+  link.drawn.pipe(
+    Effect.map((drawn) => forInput(point, drawn)),
+    Effect.flatMap((at) =>
+      input(link, "Input.dispatchMouseEvent", { type, x: at.x, y: at.y, ...extra }),
+    ),
+  );
+
+/** Which watched press (or the move) missed where `target` was aimed, and
+ * what it reached, as the page names it; nothing when each reached it, or
+ * none was heard. */
+const missedPress = Effect.fn(function* (link: Link, target: string) {
+  const missed = yield* call<{ press: number; of: number; body: boolean } | null>(
+    link,
+    target,
+    LANDED,
+  );
+  if (!missed) return undefined;
+  const which = missed.of > 1 ? { press: missed.press } : {};
+  // The page's body holds everything: its words would be the whole page's.
+  if (missed.body) return { ...which, on: "the page's body" };
+  const { result } = yield* link.send<{ result: { objectId?: string } }>("Runtime.callFunctionOn", {
+    objectId: target,
+    functionDeclaration: LANDED_ON,
+    arguments: [{ value: missed.press }],
+    returnByValue: false,
+  });
+  const over = result.objectId;
+  if (!over) return which;
+  const { node } = yield* link.send<{ node: { backendNodeId: number } }>("DOM.describeNode", {
+    objectId: over,
+  });
+  const on = yield* coveredBy(link, node.backendNodeId, over);
+  return on ? { ...which, on } : which;
+});
+
+/**
+ * Mouse input aimed at `node` where its hit test named `aimed`, then whether
+ * each of its presses (a hover's move) reached it, as the page decided when
+ * it dispatched each, before its own handlers ran (`NOTE_LANDING`): a press
+ * that missed (the page moved its target, or Browser's aim was off) fails
+ * with which press and what it reached, which the page may have acted on.
+ * A check that can't be made (the page went on to another document at once)
+ * claims nothing. A wheel goes to the scroller Chromium kept from the scroll
+ * before, whatever is under its point, so a scroll isn't checked.
+ */
+const reaching = <A, E, R>(
+  link: Link,
+  aimed: Aimed,
+  judging: "press" | "move",
+  mouseInput: Effect.Effect<A, E, R>,
+) => {
+  const { node } = aimed;
+  const { hit } = aimed.at;
+  return node === undefined || hit === undefined
+    ? mouseInput
+    : Effect.gen(function* () {
+        const target = yield* objectOf(link, node);
+        const noted = yield* objectOf(link, hit).pipe(
+          Effect.flatMap((named) =>
+            call(link, target, NOTE_LANDING, [{ objectId: named }, judging]),
+          ),
+          Effect.as(true),
+          Effect.catch(() => Effect.succeed(false)),
+        );
+        const done = yield* mouseInput;
+        if (!noted) return done;
+        const missed = yield* missedPress(link, target).pipe(
+          Effect.catch(() => Effect.succeed(undefined)),
+        );
+        if (!missed) return done;
+        return yield* new LandedElsewhere(missed);
+      });
+};
+
+const press = Effect.fn(function* (link: Link, at: Point, extra: Record<string, unknown> = {}) {
+  yield* mouse(link, "mousePressed", at, { button: "left", clickCount: 1, ...extra });
+  yield* mouse(link, "mouseReleased", at, { button: "left", clickCount: 1, ...extra });
+});
+
+/** A key, down and up, where the keyboard is. */
+export const key = Effect.fn(function* (link: Link, name: string, modifiers: number) {
+  const known = KEYS[name];
+  const character = !known && Array.from(name).length === 1 ? name : undefined;
+  if (!known && !character)
+    return yield* new BadInput({
+      problem: `${name} isn't a key Browser presses: press one character, or one of ${Object.keys(KEYS).join(", ")}.`,
+    });
+  const text =
+    modifiers & (MODIFIER_BITS.Control | MODIFIER_BITS.Meta | MODIFIER_BITS.Alt)
+      ? undefined
+      : (known?.text ?? character);
+  const base = {
+    key: name,
+    windowsVirtualKeyCode:
+      known?.keyCode ?? (character ? character.toUpperCase().charCodeAt(0) : 0),
+    modifiers,
+  };
+  yield* input(link, "Input.dispatchKeyEvent", {
+    type: text ? "keyDown" : "rawKeyDown",
+    ...base,
+    ...(text ? { text, unmodifiedText: text } : {}),
+  });
+  yield* input(link, "Input.dispatchKeyEvent", { type: "keyUp", ...base });
+});
+
+interface Scroller {
+  takes: "all" | "space" | "keys" | "none";
+  x: number;
+  y: number;
+  top: number;
+  left: number;
+  height: number;
+  full: number;
+}
+
+/** A key, and, where it is a scroll key that didn't scroll, the scroll it
+ * would make (SCROLL_KEYS_SCROLL, `keys.ts`). */
+const scrollKey = Effect.fn(function* (link: Link, name: string, modifiers: number) {
+  const distance = modifiers & ~MODIFIER_BITS.Shift ? undefined : SCROLL_KEYS[name];
+  if (!distance) return yield* key(link, name, modifiers);
+  const before = yield* evaluate<Scroller>(link, SCROLL_STATE);
+  yield* key(link, name, modifiers);
+  const space = name === " " || name === "Space";
+  const taken =
+    before?.takes === "all" ||
+    (before?.takes === "space" && space) ||
+    (before?.takes === "keys" && !space);
+  if (!before || taken) return;
+  // A moment for the page's own handlers and Chromium's own scroll.
+  yield* Effect.sleep(SCROLL_KEY_WAIT_MS);
+  const after = yield* evaluate<{ top: number; left: number; stopped: boolean } | null>(
+    link,
+    SCROLL_AFTER,
+  );
+  if (!after || after.stopped || after.top !== before.top || after.left !== before.left) return;
+  const { dx, dy } = distance(before);
+  if (!dx && !dy) return;
+  // Shift with Space goes back up, as Chromium's does.
+  const back = space && modifiers & MODIFIER_BITS.Shift ? -1 : 1;
+  // The page's script measured its scroller in its layout viewport.
+  const at = fromLayoutViewport({ x: before.x, y: before.y }, yield* viewport(link));
+  yield* mouse(link, "mouseWheel", at, { deltaX: dx, deltaY: dy * back });
+});
+
+/** Types into the field as a person goes, with a click, then the text into
+ * that field alone (`EDIT`), never wherever the keyboard went since. */
+const type = Effect.fn(function* (
+  link: Link,
+  action: Extract<WebAction, { kind: "type" }>,
+  aimed: Aimed,
+) {
+  const at = aimed.at;
+  yield* reaching(
+    link,
+    aimed,
+    "press",
+    mouse(link, "mouseMoved", at).pipe(Effect.andThen(press(link, at))),
+  );
+  const typed = yield* call<string>(
+    link,
+    yield* objectOf(link, action.node),
+    EDIT,
+    [action.text, action.replace === true],
+    { userGesture: true },
+  );
+  if (typed === "moved") return yield* new FocusMoved({ doing: "type" });
+  if (typed.startsWith("invalid:"))
+    return yield* new BadValue({ takes: VALUE_FORMS[typed.slice(8)] ?? "another kind of value" });
+  if (typed === "unsupported") return yield* new CantTypeHere();
+  // Enter goes where the keyboard is: the page had a turn since the text went in.
+  if (action.submit) yield* key(link, "Enter", 0);
+});
+
+const select = Effect.fn(function* (link: Link, node: number, values: readonly string[]) {
+  const chose = yield* call<string>(link, yield* objectOf(link, node), SELECT_VALUES, [values], {
+    userGesture: true,
+  });
+  if (chose === "not-select") return yield* new NotSelect();
+  if (chose === "none") return yield* new NoOption();
+});
+
+const DRAG_STEPS = 8;
+const drag = Effect.fn(function* (
+  link: Link,
+  from: Point,
+  to: Point,
+  point: (at: Point) => Effect.Effect<void>,
+) {
+  yield* mouse(link, "mouseMoved", from);
+  yield* mouse(link, "mousePressed", from, { button: "left", clickCount: 1 });
+  for (let step = 1; step <= DRAG_STEPS; step += 1) {
+    const at = {
+      x: from.x + ((to.x - from.x) * step) / DRAG_STEPS,
+      y: from.y + ((to.y - from.y) * step) / DRAG_STEPS,
+    };
+    yield* point(at);
+    yield* mouse(link, "mouseMoved", at, { button: "left", buttons: 1 });
+  }
+  yield* mouse(link, "mouseReleased", to, { button: "left", clickCount: 1 });
+});
+
+/** Where each target of an action was aimed, and the element it is on, when
+ * it is on one, with the element its hit test named there. */
+export interface Aimed {
+  node?: number | undefined;
+  at: Point & { hit?: number };
+  to?: Point;
+}
+
+/** Does `action` as input, each step on `link`, at the points its targets
+ * were aimed at; `point` hears where the pointer goes. */
+export const perform = Effect.fn(function* (
+  link: Link,
+  action: WebAction,
+  aimed: Aimed,
+  point: (at: Point) => Effect.Effect<void>,
+) {
+  if (action.kind !== "press") yield* point(aimed.at);
+  switch (action.kind) {
+    case "click": {
+      const modifiers = modifierBits(action.modifiers);
+      const button = action.button ?? "left";
+      return yield* reaching(
+        link,
+        aimed,
+        "press",
+        Effect.gen(function* () {
+          yield* mouse(link, "mouseMoved", aimed.at, { modifiers });
+          for (let click = 1; click <= (action.count ?? 1); click += 1) {
+            yield* mouse(link, "mousePressed", aimed.at, { button, clickCount: click, modifiers });
+            yield* mouse(link, "mouseReleased", aimed.at, { button, clickCount: click, modifiers });
+          }
+        }),
+      );
+    }
+    case "hover":
+      return yield* reaching(link, aimed, "move", mouse(link, "mouseMoved", aimed.at));
+    case "type":
+      return yield* type(link, action, aimed);
+    case "press":
+      if (action.node !== undefined) {
+        const took = yield* call<boolean>(link, yield* objectOf(link, action.node), FOCUS);
+        if (!took) return yield* new FocusMoved({ doing: "press" });
+      }
+      return yield* scrollKey(link, action.key, modifierBits(action.modifiers));
+    case "select":
+      return yield* select(link, action.node, action.values);
+    case "scroll":
+      return yield* mouse(link, "mouseWheel", aimed.at, {
+        deltaX: action.dx ?? 0,
+        deltaY: action.dy,
+      });
+    case "drag":
+      return yield* reaching(
+        link,
+        aimed,
+        "press",
+        drag(link, aimed.at, aimed.to ?? aimed.at, point),
+      );
+  }
+});
+
+/** Runs one of the page's own edits where its focus is, as the person's (a
+ * gesture, which copying and cutting need). */
+export const edit = Effect.fn(function* (link: Link, action: EditAction) {
+  // An edit is one of five plain words (`EDIT_ACTIONS`).
+  const done = yield* evaluate<boolean>(link, `(${EDITING})("${action}")`, {
+    userGesture: true,
+  });
+  if (done !== true) return yield* new EditRefused({ edit: EDIT_WORDS[action] });
+});
+
+/** Chooses the word at the page's caret, and answers it. */
+export const selectWord = (link: Link) =>
+  evaluate<unknown>(link, `(${SELECT_WORD})()`).pipe(
+    Effect.map((word) => (typeof word === "string" ? word : "")),
+  );
+
+/** The text chosen where the page's focus is: in its field, or on the page. */
+export const selected = (link: Link) =>
+  evaluate<unknown>(
+    link,
+    `(() => { const a = document.activeElement; return a && typeof a.selectionStart === "number" ? a.value.slice(a.selectionStart, a.selectionEnd) : String(getSelection()); })()`,
+  ).pipe(Effect.map((text) => (typeof text === "string" ? text : "")));
+
+/** Answers the page's own dialog. */
+export const answerDialog = (link: Link, accept: boolean, text?: string) =>
+  link.send("Page.handleJavaScriptDialog", {
+    accept,
+    ...(text !== undefined ? { promptText: text } : {}),
+  });
+
+/** Sends the page to `url`: Chromium's word when it failed at once (no such
+ * host), which a navigation that became a download says too (`net::ERR_ABORTED`). */
+export const goTo = (link: Link, url: string) =>
+  link
+    .send<{ errorText?: string }>("Page.navigate", { url })
+    .pipe(Effect.map(({ errorText }) => errorText));
+
+export const stopLoading = (link: Link) => Effect.asVoid(link.send("Page.stopLoading"));
+
+/** Goes one page back or forward in the page's history: false when there is none there. */
+export const goBy = Effect.fn(function* (link: Link, by: -1 | 1) {
+  const { currentIndex, entries } = yield* link.send<{
+    currentIndex: number;
+    entries: { id: number }[];
+  }>("Page.getNavigationHistory");
+  const entry = entries[currentIndex + by];
+  if (!entry) return false;
+  yield* link.send("Page.navigateToHistoryEntry", { entryId: entry.id });
+  return true;
+});
+
+/** Puts `text` where the page's caret is, in place of what is chosen there. */
+export const insertText = (link: Link, text: string) =>
+  Effect.asVoid(link.send("Input.insertText", { text }));
+
+const EXIT_FULLSCREEN = `window[Symbol.for(${JSON.stringify(FULLSCREEN_EXIT)})]?.()`;
+const STOP_PASSKEY = `navigator.credentials[Symbol.for(${JSON.stringify(PASSKEY_STOP)})]?.()`;
+
+/** Ends the page's full screen (`FULLSCREEN`, guards.ts). */
+export const exitFullscreen = (link: Link) =>
+  Effect.asVoid(link.send("Runtime.evaluate", { expression: EXIT_FULLSCREEN }));
+
+/** Ends the page's waiting passkey request as a refusal (`PASSKEY_GUARD`). */
+export const stopPasskey = (link: Link) =>
+  Effect.asVoid(link.send("Runtime.evaluate", { expression: STOP_PASSKEY }));
+
+/** Floats the page's video in picture in picture, or brings it back, as
+ * the page's own button would: whether it floats now. No video that can
+ * float, or one the page won't let float, is refused. */
+export const pictureInPicture = Effect.fn(function* (link: Link) {
+  const done = yield* evaluate<unknown>(link, `(${PICTURE_IN_PICTURE})()`, {
+    userGesture: true,
+    awaitPromise: true,
+  });
+  if (done !== "entered" && done !== "left") return yield* new NoVideo();
+  return done === "entered";
+});

@@ -1,0 +1,40 @@
+# Changes
+
+## Unreleased
+
+- Browser's skill tells an agent how to use Browser on another of your computers.
+- A tab at another computer's `localhost` (a dev server an agent started there) shows where you sit, live reload included, as your own view of that page, where a card was. It and an agent's tab there don't move each other: where that tab goes is said, with **Go there**. **Reload** opens it anew. Where it can't load it says why, with **Try again**, and it comes back by itself once that computer does. A phone, and any other address, keep the card.
+- With Browser on more than one computer, the sidebar lists each computer's tabs under its name, with a **+** that opens a new tab there. A computer that can't be reached keeps its tabs listed, dimmed. With one computer the list is as it was.
+- **New tab** is off while the window's computer can't be reached, and says so.
+
+- The working banner goes away two seconds after the last call. Click or type between calls to take over; agent recordings continue when Browser’s window closes.
+
+- Matter asks once for Browser actions in **Asks before each change**. The card names the site, field and requested input, script or dialog answer. Browser keeps its site cards in **Decides when to ask**, and its card for each action of an agent outside Matter.
+- `upload` is its own tool and always asks on a card naming the site, field and files. `act` no longer takes an upload.
+
+- An agent can give a page's file field a file: you see a card naming the file and the site and allow it every time, whatever the agent's mode. The page gets exactly that file, and nothing if the page, the field or the file changed after you were asked.
+- An agent can run its own script in a tab it opened and read its value. The tabs you opened, and other agents', are read, never run in.
+
+- Keep up to 50 notes per tab, each added to a message as its own passage with its picture.
+
+- Open **More** by its button, a right click there, or Menu or Shift+F10. Zoom and profiles open beside it. A tab’s right click or Menu or Shift+F10 offers **Close tab**. Web pages keep their own context actions. **Page size** opens checked choices beside More. The size chip opens the same choices directly; **Custom…** asks for width and height.
+
+- The New tab command also works while typing with keys chosen in Settings.
+
+- Approval lines keep long names and requested text from hiding the field, site or action that follows.
+- Refusing a different numbered store format leaves its data untouched and adds no files when it was cleanly closed. A nonempty `-wal` is read by SQLite, which may rebuild its `-shm` index.
+
+- Approvals name the site and action, using the last snapshot’s element names and the requested input, without address queries.
+- Saved data from another format number is refused without conversion, with its data left as it is. For SQLite, an empty file or an unnumbered database with no schema objects at all starts as a new store. Remove the quark with **Also delete its data** selected, then install it again to start with empty data.
+
+- An agent's click, hover, drag or typing aimed at an element whose input reached another element fails with what it reached (`WEB_LANDED_ELSEWHERE`), and which press it was, rather than answering that nothing changed; a press the element took is never told as a miss, whatever its handler does next.
+- A note on a page zoomed in, or moved before it was kept, is of the part the person marked, and a development page's source for it is found there.
+- A click by ref on a page laid out as a phone or tablet at a zoom other than 100% lands on its element; it used to land beside it, and Browser said nothing on the page changed. At phone size, with or without a viewport tag, zoomed in or not, the agent's pointer, a picture of one element and a note's area are where the page draws them.
+- History's profile and notes' conversation choices use Matter's menus and stay inside the window.
+
+- Browser has a compass icon and named toolbar icons. **New tab** sits beside the tab search; History and Sites use the same search field. Tab titles keep their space before site names.
+- Above an agent’s tab, its name keeps its space before the latest activity.
+- Held tabs survive restarts. Previews show the top of the page at the box’s width, with its address, without moving the live page or waking a sleeping tab. Open a pane to use it, with **Open in Browser** to return.
+- Downloads choose an unused file name. Saving a download or recording finishes even if interrupted during the move, then removes its temporary copy.
+- **General** settings lists the default profile, downloads folder and profile actions as rows; **Sites** lists saved site choices in the same format.
+- **More** stays inside the window and scrolls in short windows.

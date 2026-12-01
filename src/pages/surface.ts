@@ -1,0 +1,229 @@
+// One page as Browser's policy keeps it: an immutable record of everything
+// its policy stands on, and the lifetimes of what works on it.
+//
+// What works on a page ends by being interrupted, never by checking a token.
+// A page has two sets of fibers: `reads`, ended when who drives it changes,
+// and `changes` (an agent's or the person's changes, and the consent cards
+// asked for them), ended then too and also when the person touches the page
+// or their answers change. A stage of an operation runs as a fiber of the
+// sets it stands on (`during`); the fiber that ends a set is never in it.
+import type { WebHandle, WebProfile, WebRequestOfPage, WebSurfaceState } from "@matter/sdk";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FiberHandle from "effect/FiberHandle";
+import type * as FiberMap from "effect/FiberMap";
+import * as FiberSet from "effect/FiberSet";
+import * as Option from "effect/Option";
+import type * as PubSub from "effect/PubSub";
+import type * as Scope from "effect/Scope";
+import type * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { siteOf } from "../addresses.js";
+import type { LinkFailure } from "../devtools/link.js";
+import type { Mirror } from "../devtools/mirror.js";
+import { type Drawn, drawnOf as drawn } from "../drawn.js";
+import type { PageSize } from "../sizes.js";
+import type { PageState, WebDriver, WebHolder, WebPermissionWaiting } from "./model.js";
+
+/** What a page says of itself, read through DevTools: where it is, its
+ * title, whether it loads, its history, and a load that failed. */
+export interface Facts {
+  readonly url: string;
+  readonly title: string;
+  readonly loading: boolean;
+  readonly canGoBack: boolean;
+  readonly canGoForward: boolean;
+  readonly favicon?: string;
+  readonly failed?: { code: number; description: string; url: string };
+  /** The document these say: a commit starts them afresh, so nothing of the
+   * page before (its title, its failure) is ever said of this one. */
+  readonly doc?: string;
+}
+
+/** Whether the guest a window draws is set up: its DevTools domains on, its
+ * directives applied, and where it was meant to go asked for. */
+export type Setup =
+  | { readonly state: "none" }
+  | { readonly state: "running" }
+  | { readonly state: "ready" }
+  | { readonly state: "failed"; readonly failure: LinkFailure };
+
+/** Everything a page's policy stands on, replaced whole on each change. */
+export interface PageRecord {
+  readonly handle: WebHandle;
+  readonly profile: WebProfile;
+  /** Matter's last word on it: its guest, revision, document, zoom. */
+  readonly core?: WebSurfaceState;
+  readonly facts: Facts;
+  readonly mirror: Mirror;
+  readonly setup: Setup;
+  readonly driver: WebDriver;
+  /** Whom the page's own navigations, popups and downloads are held to. */
+  readonly holder: WebHolder;
+  /** Where the page goes once its guest is set up, until it commits there
+   * (or fails to): a guest drawn anew meanwhile goes there too. */
+  readonly pending?: string;
+  /** The page's requests Matter holds for an answer, oldest first. */
+  readonly asks: readonly WebRequestOfPage[];
+  /** When the page asked for each of its latest new tabs. */
+  readonly opens: readonly number[];
+  /** A navigation started and not yet committed, which a download may end instead. */
+  readonly starting: boolean;
+  /** Whom Browser's own navigation was for (the person's typed address, an
+   * agent's navigate), until it commits or turns out to be a download, whose
+   * then that is: no input in the page started it. */
+  readonly goingFor?: WebHolder;
+  /** Where the page last tried to go and its directives stopped it, until it next commits. */
+  readonly blocked?: string;
+  /** Where an agent last acted, for the window to show. */
+  readonly pointer?: { readonly x: number; readonly y: number; readonly at: number };
+  /** The size it is laid out at in place of its window's, until it is cleared
+   * or the page closes; a new guest takes it again. `unsure`: a change of it
+   * failed and what was before couldn't be put back, until one is picked. */
+  readonly size?: PageSize | "unsure";
+  /** How much smaller than `size` the window showing it draws it, to fit. */
+  readonly fit: number;
+  /** The page's own scale (`src/drawn.ts`), as Browser last read it: after
+   * each load, size or fit, and right before each agent's step and picture.
+   * The page changes it unread when its script changes its viewport tag, or
+   * the person pinches; the next of those reads catches up. None read: 1. */
+  readonly pageScale?: number;
+  /** Its inspector is open, as Matter's last `devtools` event said. */
+  readonly inspector?: true;
+}
+
+/** What happens on a page that is no state of it, for an operation under way to hear. */
+export type Happening =
+  | { readonly kind: "download"; readonly name: string }
+  | { readonly kind: "popup"; readonly url: string };
+
+export interface Surface {
+  readonly handle: WebHandle;
+  readonly profile: WebProfile;
+  readonly record: SubscriptionRef.SubscriptionRef<PageRecord>;
+  /** The page's own scope: closing it closes Matter's surface and ends everything here. */
+  readonly scope: Scope.Scope;
+  readonly reads: FiberSet.FiberSet;
+  readonly changes: FiberSet.FiberSet;
+  /** The set-up of the guest drawn now. */
+  readonly settingUp: FiberHandle.FiberHandle;
+  /** The person's navigation the page is carrying out: the latest alone. */
+  readonly going: FiberHandle.FiberHandle;
+  /** The cards of the page's own requests, by request. */
+  readonly cards: FiberMap.FiberMap<string>;
+  readonly happened: PubSub.PubSub<Happening>;
+  /** One at a time: Matter applies the page's directives in the order Browser computed them. */
+  readonly applying: Semaphore.Semaphore;
+  /** One at a time: a change of the page's size or fit. */
+  readonly sizing: Semaphore.Semaphore;
+  /** One at a time: a read of the page's scale, so none answers after a later one. */
+  readonly scaling: Semaphore.Semaphore;
+}
+
+/** `record` laid out at `size`, or at its window's with none. */
+export const laidOutAt = (record: PageRecord, size: PageSize | undefined): PageRecord => {
+  const { size: _size, ...rest } = record;
+  return size ? { ...rest, size } : rest;
+};
+
+/** The record once `holds` is true of it. */
+export const until = (surface: Surface, holds: (record: PageRecord) => boolean) =>
+  SubscriptionRef.changes(surface.record).pipe(
+    Stream.filter(holds),
+    Stream.runHead,
+    // The record's changes end only with Browser's run.
+    Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })),
+  );
+
+/**
+ * Runs `work` as a fiber of every set in `sets`, for as long as none of them
+ * is ended: nothing when one was, whatever `work` was doing. Ending a set
+ * interrupts its fibers at once and waits for them, so no step of `work`
+ * follows what ended it.
+ */
+export const during = <A, E, R>(
+  sets: readonly FiberSet.FiberSet[],
+  work: Effect.Effect<A, E, R>,
+): Effect.Effect<Option.Option<A>, E, R> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkScoped(work);
+      for (const set of sets) yield* FiberSet.add(set, fiber);
+      const exit = yield* Fiber.await(fiber);
+      if (Exit.isSuccess(exit)) return Option.some(exit.value);
+      if (Cause.hasInterruptsOnly(exit.cause)) return Option.none<A>();
+      return yield* Effect.failCause(exit.cause);
+    }),
+  );
+
+/** Ends what stood on the page not being touched: every change and consent card. */
+export const endChanges = (surface: Surface) => FiberSet.clear(surface.changes);
+
+/** Ends everything that stood on who drives the page. */
+export const endDrive = (surface: Surface) =>
+  Effect.all(
+    [
+      FiberSet.clear(surface.reads),
+      FiberSet.clear(surface.changes),
+      FiberHandle.clear(surface.going),
+    ],
+    { discard: true },
+  );
+
+/** A page as Browser's tabs read it. */
+/** How the page is drawn now (`src/drawn.ts`). */
+export const drawnOf = (record: PageRecord): Drawn =>
+  drawn(
+    {
+      zoom: record.core?.zoom ?? 1,
+      ...(typeof record.size === "object" ? { size: record.size } : {}),
+      ...(record.pageScale !== undefined ? { pageScale: record.pageScale } : {}),
+    },
+    record.fit,
+  );
+
+export function stateOf(record: PageRecord, denied: (url: string) => boolean): PageState {
+  const { core, facts, mirror } = record;
+  // A request waits on show only while an agent drives: else its card is up.
+  const waiting =
+    record.driver.kind === "agent"
+      ? record.asks.find((each) => each.kind !== "sign-in")
+      : undefined;
+  const permission: WebPermissionWaiting | undefined = waiting
+    ? waiting.kind === "permission"
+      ? { kind: "permission", permissions: waiting.permissions, site: waiting.site }
+      : { kind: "external-app", site: siteOf(waiting.url) ?? waiting.url }
+    : undefined;
+  return {
+    handle: record.handle,
+    profile: record.profile,
+    ...(core?.document ? { document: core.document } : {}),
+    url: facts.url,
+    title: facts.title,
+    ...(facts.favicon ? { favicon: facts.favicon } : {}),
+    loading: facts.loading,
+    canGoBack: facts.canGoBack,
+    canGoForward: facts.canGoForward,
+    zoom: core?.zoom ?? 1,
+    shown: core?.shown ?? false,
+    driver: record.driver,
+    ...(facts.failed ? { failed: facts.failed } : {}),
+    ...(record.blocked ? { blocked: { url: record.blocked, denied: denied(record.blocked) } } : {}),
+    ...(core?.crashed ? { crashed: core.crashed } : {}),
+    ...(mirror.dialog ? { dialog: mirror.dialog } : {}),
+    ...(permission ? { permission } : {}),
+    ...(mirror.passkey ? { passkey: true as const } : {}),
+    ...(mirror.fullscreen ? { fullscreen: true as const } : {}),
+    ...(core?.find ? { find: core.find } : {}),
+    audible: core?.audible ?? false,
+    ...(record.pointer ? { pointer: record.pointer } : {}),
+    ...(record.pageScale !== undefined ? { pageScale: record.pageScale } : {}),
+    ...(typeof record.size === "object" ? { size: record.size } : {}),
+    ...(record.size === "unsure" ? { sizeUnsure: true as const } : {}),
+    ...(record.inspector ? { inspector: true as const } : {}),
+    ...(core?.recording ? { recording: { startedAt: core.recording.startedAt } } : {}),
+  };
+}

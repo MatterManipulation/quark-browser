@@ -1,0 +1,596 @@
+// @vitest-environment jsdom
+// Browser's window as Matter draws it across computers: the window's own
+// computer, which the person may be away from, and another, by `testPeers`.
+// What the window says and asks goes to its own computer's Browser alone.
+
+import { testClient, testPeers } from "@matter/testing";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, expect, test } from "vitest";
+import type { Download, Profile } from "../src/model.js";
+import { browserService } from "../src/service.js";
+import type { BrowserView, TabView } from "../src/view.js";
+import { BrowsePlace } from "../ui/BrowsePlace.js";
+import { MiniPlace } from "../ui/MiniPlace.js";
+import { Sidebar } from "../ui/Sidebar.js";
+import { TabGluon } from "../ui/TabGluon.js";
+import { TabStrip } from "../ui/TabStrip.js";
+import { views } from "../ui/views.js";
+import { CLAUDE, DEFAULT_ID, WORK_ID } from "./identities.js";
+import { computer, tabOf } from "./place-rig.js";
+import { webPages } from "./web-pages.js";
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
+  true;
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+Element.prototype.scrollIntoView = () => undefined;
+
+let root: Root | undefined;
+let host: HTMLElement | undefined;
+afterEach(() => {
+  act(() => root?.unmount());
+  host?.remove();
+  root = undefined;
+});
+export async function draw(node: ReactNode) {
+  if (!root) {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  }
+  await act(async () => root?.render(node));
+}
+/** Browser's window on the first of `computers`, at the tab `tab`. */
+export const windowOver = (
+  computers: Parameters<typeof testPeers>[0],
+  tab?: string,
+  client: Record<string, unknown> = {},
+) => {
+  const peers = testPeers(computers, { views });
+  const pages = webPages();
+  const params = tab ? { tab } : {};
+  const win = peers.window(<BrowsePlace params={params} client={client as never} />, {
+    at: { view: "browse", params },
+  });
+  return draw(pages.wrap(win.element)).then(() => ({ peers, win, pages }));
+};
+
+const members = (run: ReturnType<typeof computer>["run"]) => run.calls.map((call) => call.member);
+
+test("only a window that draws pages says it is open: one away from Browser's computer says nothing", async () => {
+  const away = { ...computer("studio", [tabOf()]), here: false };
+  await windowOver([away, computer("tower", [])]);
+  expect(members(away.run)).not.toContain("present");
+  await act(async () => root?.unmount());
+  root = undefined;
+  const at = computer("studio", [tabOf()]);
+  await windowOver([at]);
+  expect(at.run.calls.filter((call) => call.member === "present")).toEqual([
+    { service: "tabs", member: "present", input: expect.objectContaining({ open: true }) },
+  ]);
+});
+
+test("away, with no window on its computer to draw it, a page on its way says it loads once Browser is open there, and nothing spins", async () => {
+  const loading = tabOf({ state: { state: "loading" } as TabView["state"] });
+  await windowOver([{ ...computer("studio", [loading], 0), here: false }]);
+  expect(document.body.textContent).toContain(
+    "This page loads once Browser is open in Matter on studio.",
+  );
+  expect(document.querySelector("[role=progressbar]")).toBeNull();
+  expect(document.querySelector("[aria-label='Loading']")).toBeNull();
+  expect(document.querySelector("[aria-label='Stop loading']")).toBeNull();
+  // A window there draws it: it loads, and says so.
+  await windowOver([{ ...computer("studio", [loading], 1), here: false }]);
+  expect(document.body.textContent).not.toContain("loads once Browser is open");
+  expect(document.querySelector("[aria-label='Stop loading']")).not.toBeNull();
+});
+
+test("away, a page that failed on its computer says why and offers Try again, which acts there", async () => {
+  const failed = tabOf({
+    url: "https://nowhere.test/",
+    loadFailed: { url: "https://nowhere.test/", error: "net::ERR_NAME_NOT_RESOLVED" },
+  });
+  const studio = { ...computer("studio", [failed], 1), here: false };
+  const tower = computer("tower", []);
+  await windowOver([studio, tower]);
+  expect(document.body.textContent).toContain("nowhere.test could not be found");
+  await act(async () =>
+    [...document.querySelectorAll("button")]
+      .find((button) => button.textContent?.trim() === "Try again")
+      ?.click(),
+  );
+  expect(studio.run.calls.filter((call) => call.member === "go")).toEqual([
+    {
+      service: "tabs",
+      member: "go",
+      input: expect.objectContaining({ id: failed.id, url: "https://nowhere.test/", press: true }),
+    },
+  ]);
+  expect(members(tower.run)).toEqual([]);
+});
+
+test("away, the page's own keys (Find, zoom) aren't taken: there is no page here for them", async () => {
+  const key = async (init: KeyboardEventInit) => {
+    const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    await act(async () => document.querySelector(".browser-toolbar")?.dispatchEvent(event));
+    return event.defaultPrevented;
+  };
+  const studio = { ...computer("studio", [tabOf({ handle: "h-cart" })], 1), here: false };
+  await windowOver([studio]);
+  const ctrl = navigator.platform.startsWith("Mac") ? { metaKey: true } : { ctrlKey: true };
+  expect(await key({ key: "f", ...ctrl })).toBe(false);
+  expect(await key({ key: "=", ...ctrl })).toBe(false);
+  expect(await key({ key: "0", ...ctrl })).toBe(false);
+  expect(document.querySelector("[role=search], .browser-find")).toBeNull();
+  expect(members(studio.run).filter((member) => member === "zoom")).toEqual([]);
+  // Reload is the computer's page's, and still taken.
+  expect(await key({ key: "r", ...ctrl })).toBe(true);
+});
+
+test("away, a page in full screen on its computer leaves this window's tabs and toolbar in place, and switching tabs here doesn't end it", async () => {
+  const video = tabOf({ handle: "h-video", fullscreen: true });
+  const other = tabOf({ id: "bother0001", title: "Other", url: "https://other.test/" });
+  const studio = { ...computer("studio", [video, other], 1), here: false };
+  await windowOver([studio], video.id);
+  expect(document.querySelector(".browser-main")?.hasAttribute("data-fullscreen")).toBe(false);
+  await windowOver([studio], other.id);
+  expect(members(studio.run)).not.toContain("exitFullscreen");
+});
+
+test("away, a tab held in another quark, and the mini player, say in one line where the page shows", async () => {
+  const studio = { ...computer("studio", [tabOf({ handle: "h-cart" })], 1), here: false };
+  const line = "This page shows in Matter on studio.";
+  await draw(
+    testPeers([studio]).window(
+      <TabGluon id="babcdef01" place="pane" framed open={() => {}} client={testClient()} />,
+    ).element,
+  );
+  expect(document.querySelector(".browser-card")?.textContent).toContain(line);
+  await act(async () => root?.unmount());
+  root = undefined;
+  await draw(
+    testPeers([studio]).window(<MiniPlace params={{ tab: "babcdef01" }} client={testClient()} />)
+      .element,
+  );
+  expect(document.querySelector(".browser-card")?.textContent).toContain(line);
+  // One line at their size: no agent's line or note.
+  expect(document.querySelectorAll(".browser-card p")).toHaveLength(1);
+});
+
+test("away, who works in the tab is said once, from Browser's own word that it acts, with Take over", async () => {
+  const driven = (agentAt?: "acting") =>
+    tabOf({
+      driver: { kind: "agent", agent: CLAUDE } as TabView["driver"],
+      ...(agentAt ? { agentAt } : {}),
+    });
+  // The page's place and the agent's bar over it (the tab's own mark aside).
+  const said = () =>
+    [...document.querySelectorAll(".browser-card, .browser-agentbar")]
+      .map((part) => part.textContent ?? "")
+      .join("")
+      .split("is working here").length;
+  await windowOver([{ ...computer("studio", [driven()], 1), here: false }]);
+  expect(said() - 1).toBe(0);
+  await windowOver([{ ...computer("studio", [driven("acting")], 1), here: false }]);
+  expect(said() - 1).toBe(1);
+  expect(
+    [...document.querySelectorAll("button")].some((button) => button.textContent === "Take over"),
+  ).toBe(true);
+});
+
+const report: Download = {
+  id: "d1",
+  url: "https://shop.test/report.pdf",
+  name: "report.pdf",
+  by: { kind: "person" },
+  state: "done",
+  received: 10,
+  risky: false,
+  at: 1,
+  path: "/Downloads/report.pdf",
+};
+const pressNamed = (name: string) =>
+  act(async () =>
+    [...document.querySelectorAll("button")]
+      .find((button) => (button.getAttribute("aria-label") ?? button.textContent?.trim()) === name)
+      ?.click(),
+  );
+
+test("a download's folder that can't be shown says why", async () => {
+  const showInFolder = () =>
+    Promise.reject({ code: "ON_THE_COMPUTER", message: "Its folder shows on studio." });
+  await windowOver([computer("studio", [tabOf()], 1, [report])], undefined, { showInFolder });
+  await pressNamed("Downloads");
+  await pressNamed("Show report.pdf in its folder");
+  expect(document.body.textContent).toContain("Its folder shows on studio.");
+});
+
+test("away, the window's navigation acts on its own computer's Browser alone: Back, Reload, an address typed", async () => {
+  const cart = tabOf({ back: true });
+  const studio = { ...computer("studio", [cart], 1), here: false };
+  const tower = computer("tower", [tabOf({ back: true })], 1);
+  await windowOver([studio, tower]);
+  await pressNamed("Back");
+  await pressNamed("Reload");
+  const address = document.querySelector<HTMLInputElement>("[aria-label='Address and search']");
+  await act(async () => {
+    address?.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+      address,
+      "garden.test",
+    );
+    address?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () =>
+    address?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })),
+  );
+  const acts = studio.run.calls.filter((call) =>
+    ["history", "go", "goTyped"].includes(call.member),
+  );
+  expect(acts).toEqual([
+    { service: "tabs", member: "history", input: { id: cart.id, go: "back", press: true } },
+    { service: "tabs", member: "history", input: { id: cart.id, go: "reload", press: true } },
+    {
+      service: "tabs",
+      member: "goTyped",
+      input: expect.objectContaining({ id: cart.id, text: "garden.test" }),
+    },
+  ]);
+  expect(members(tower.run)).toEqual([]);
+  // The bar lets go 120 ms after it is left: within the test, not after it.
+  await act(async () => {
+    address?.blur();
+    await new Promise((done) => setTimeout(done, 150));
+  });
+});
+
+test("away, a call the window's computer refuses is said in the window", async () => {
+  const studio = {
+    ...computer("studio", [tabOf({ back: true })], 1, [], (run) => {
+      // A failure that arrives keeps its own words.
+      run.fail(browserService.history, {
+        code: "WEB_AGENT_DRIVES",
+        message: "Matter's agent is working in this tab.",
+        detail: { agent: "Matter's agent" },
+      });
+    }),
+    here: false,
+  };
+  await windowOver([studio, computer("tower", [], 1)]);
+  await pressNamed("Back");
+  expect(document.body.textContent).toContain("Matter's agent is working in this tab.");
+});
+
+test("Save… asks where on the window's computer and saves there, by its call", async () => {
+  const choose: Download = { ...report, state: "choose", path: undefined } as unknown as Download;
+  const studio = computer("studio", [tabOf()], 1, [choose]);
+  const tower = computer("tower", [], 1);
+  const pickSaveFile = async () => "/Downloads/report.pdf";
+  await windowOver([studio, tower], undefined, { pickSaveFile });
+  await pressNamed("Downloads");
+  await pressNamed("Save…");
+  expect(studio.run.calls.filter((call) => call.member === "saveDownload")).toEqual([
+    { service: "tabs", member: "saveDownload", input: { id: "d1", path: "/Downloads/report.pdf" } },
+  ]);
+  expect(members(tower.run)).toEqual([]);
+});
+
+test("a Save… whose chooser is refused says why in the window", async () => {
+  const choose = { ...report, state: "choose", path: undefined } as unknown as Download;
+  const studio = computer("studio", [tabOf()], 1, [choose]);
+  await windowOver([studio], undefined, {
+    pickSaveFile: () =>
+      Promise.reject({ code: "ON_THE_COMPUTER", message: "Its folder shows on studio." }),
+  });
+  await pressNamed("Downloads");
+  await pressNamed("Save…");
+  expect(document.body.textContent).toContain("Its folder shows on studio.");
+  expect(members(studio.run)).not.toContain("saveDownload");
+});
+
+test("away, a download offers neither Show in folder nor Save…, and says where it is chosen", async () => {
+  const choose = { ...report, id: "d2", name: "plan.pdf", state: "choose", path: undefined };
+  const studio = {
+    ...computer("studio", [tabOf()], 1, [report, choose as unknown as Download]),
+    here: false,
+  };
+  await windowOver([studio, computer("tower", [], 1)]);
+  await pressNamed("Downloads");
+  const names = [...document.querySelectorAll("button")].map(
+    (button) => button.getAttribute("aria-label") ?? button.textContent?.trim(),
+  );
+  expect(names).not.toContain("Show report.pdf in its folder");
+  expect(names).not.toContain("Save…");
+  expect(document.body.textContent).toContain("Choose where it goes in Matter on its computer.");
+});
+
+test("the sidebar lists every connected computer under its name, searches across all of them, and adds no heading with one computer", async () => {
+  const studio = computer("studio", [tabOf({ id: "babcdef01", title: "Cart" })], 1);
+  await windowOver([studio], "babcdef01");
+  const nav = () => document.querySelector(".browser-sidebar");
+  expect(nav()?.querySelectorAll(".matter-computer-name")).toHaveLength(0);
+  expect(document.querySelector('[aria-label="Run on"]')).toBeNull();
+
+  await act(async () => root?.unmount());
+  root = undefined;
+  const bothProfiles: Profile[] = [
+    { id: DEFAULT_ID, name: "Default", default: true },
+    { id: WORK_ID, name: "Work" },
+  ];
+  // Both computers share the same tab ID; only the window's own is marked current.
+  const studioTwo = computer(
+    "studio",
+    [
+      tabOf({ id: "babcdef01", title: "Cart", url: "https://shop.test/cart" }),
+      tabOf({ id: "babcdef02", title: "Jira", url: "https://jira.test/", profile: WORK_ID }),
+    ],
+    1,
+    [],
+    undefined,
+    bothProfiles,
+  );
+  const tower = computer(
+    "tower",
+    [tabOf({ id: "babcdef01", title: "Docs", url: "https://docs.test/" })],
+    1,
+  );
+  await windowOver([studioTwo, tower], "babcdef01");
+  expect(
+    [...(nav()?.querySelectorAll(".matter-computer-name") ?? [])].map((heading) =>
+      heading.textContent?.trim(),
+    ),
+  ).toEqual(["studio", "tower"]);
+  expect(
+    [...(nav()?.querySelectorAll("h3") ?? [])].map((heading) => heading.textContent?.trim()),
+  ).toEqual(["Default", "Work"]);
+  const current = [...(nav()?.querySelectorAll('[aria-current="page"]') ?? [])];
+  expect(current).toHaveLength(1);
+  expect(current[0]?.textContent).toContain("Cart");
+
+  // Search filters across every computer's tabs.
+  const search = nav()?.querySelector<HTMLInputElement>('[aria-label="Search tabs"]');
+  expect(search).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "docs");
+    search?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(
+    [...(nav()?.querySelectorAll(".browser-sidebar-title") ?? [])].map((el) => el.textContent),
+  ).toEqual(["Docs"]);
+  expect(nav()?.textContent).toContain("No tab matches.");
+});
+
+test("pressing another computer's tab navigates there through the kit, and closing it acts on that computer", async () => {
+  const studio = computer("studio", [tabOf({ id: "babcdef01", title: "Cart" })], 1);
+  const tower = computer(
+    "tower",
+    [tabOf({ id: "babcdef09", title: "Docs", url: "https://docs.test/" })],
+    1,
+  );
+  const { win } = await windowOver([studio, tower], "babcdef01");
+  const docsButton = [...document.querySelectorAll<HTMLButtonElement>(".browser-sidebar-tab")].find(
+    (button) => button.textContent?.includes("Docs"),
+  );
+  expect(docsButton).toBeDefined();
+  await act(async () => docsButton?.click());
+  expect(win.navigationRequests).toContainEqual({
+    view: "browse",
+    params: { tab: "babcdef09" },
+    on: "tower",
+    how: "navigate",
+  });
+  await pressNamed("Close Docs");
+  expect(tower.run.calls.filter((call) => call.member === "close")).toEqual([
+    { service: "tabs", member: "close", input: { id: "babcdef09" } },
+  ]);
+  expect(studio.run.calls.filter((call) => call.member === "close")).toEqual([]);
+});
+
+/** The sidebar, and what it offers there: each button by its name, a tab's by its page's. */
+const nav = () => document.querySelector(".browser-sidebar") as HTMLElement;
+const offered = () =>
+  [...nav().querySelectorAll("button")].map(
+    (each) =>
+      each.getAttribute("aria-label") ??
+      each.querySelector(".browser-sidebar-title")?.textContent ??
+      each.textContent,
+  );
+const tabNamed = (title: string) =>
+  [...nav().querySelectorAll("button")].find(
+    (each) => each.querySelector(".browser-sidebar-title")?.textContent === title,
+  );
+const searchFor = (words: string) => {
+  const field = nav().querySelector<HTMLInputElement>('[aria-label="Search tabs"]');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(field, words);
+  return act(async () => field?.dispatchEvent(new Event("input", { bubbles: true })));
+};
+/** The right-click menu's items of the tab `title`. */
+const menuOf = async (title: string) => {
+  await act(async () =>
+    tabNamed(title)?.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    ),
+  );
+  return [...document.querySelectorAll("[role=menuitem]")].map((each) => each.textContent);
+};
+
+/** studio, the window's own, with one tab, and tower with another, as the window shows them. */
+const studioAndTower = async () => {
+  const studio = computer("studio", [tabOf({ id: "babcdef01", title: "Cart" })], 1, [], (run) => {
+    run.on(browserService.open, () => ({ id: "babcdef99" }));
+  });
+  const tower = computer("tower", [tabOf({ id: "babcdef02", title: "Docs" })], 1);
+  const { peers, win } = await windowOver([studio, tower], "babcdef01");
+  const away = async (name: string) => {
+    const back = await act(async () => peers.away(name));
+    return () => act(async () => back());
+  };
+  return { studio, tower, peers, win, away };
+};
+
+test("each computer's heading opens a new tab on it, the window's own as New tab does", async () => {
+  const { studio, tower, win } = await studioAndTower();
+  expect(offered().filter((name) => name?.startsWith("New tab"))).toEqual([
+    "New tab",
+    "New tab on studio",
+    "New tab on tower",
+  ]);
+  expect(document.querySelector('[aria-label="Run on"]')).toBeNull();
+  const opened = (run: typeof studio.run) =>
+    run.calls.filter(({ member }) => member === "open").map(({ input }) => input);
+  await pressNamed("New tab on studio");
+  expect([opened(studio.run), opened(tower.run)]).toEqual([[{ profile: DEFAULT_ID }], []]);
+  await pressNamed("New tab on tower");
+  expect(opened(tower.run)).toEqual([]);
+  expect(win.navigationRequests.at(-1)).toEqual({
+    view: "browse",
+    params: { new: true },
+    on: "tower",
+    how: "navigate",
+  });
+});
+
+test("with one computer, away or not, the sidebar is its tabs, its search and New tab", async () => {
+  const studio = computer("studio", [tabOf({ id: "babcdef01", title: "Cart" })], 1);
+  const { peers } = await windowOver([studio], "babcdef01");
+  expect(offered()).toEqual(["New tab", "Cart", "Close Cart"]);
+  await act(async () => void peers.away("studio"));
+  expect(offered()).toEqual(["New tab", "Cart", "Close Cart"]);
+});
+
+test("New tab, beside the search and across the top, is off while the window's own computer isn't reached", async () => {
+  const studio = computer("studio", [tabOf({ id: "babcdef01", title: "Cart" })], 1);
+  const tower = computer("tower", [tabOf({ id: "babcdef02", title: "Docs" })], 1);
+  const strip = {
+    tabs: [tabOf({ id: "babcdef01", title: "Cart" })],
+    profiles: [{ id: DEFAULT_ID, name: "Default", default: true as const }],
+    front: "babcdef01",
+    onPick: () => {},
+    onClose: () => {},
+  };
+  let asked = 0;
+  const onNew = () => {
+    asked += 1;
+  };
+  const peers = testPeers([studio, tower], { views });
+  await draw(
+    peers.window(
+      <>
+        <Sidebar {...strip} onNew={onNew} />
+        <TabStrip {...strip} onMove={() => {}} onNew={onNew} />
+      </>,
+      { at: { view: "browse", params: {} } },
+    ).element,
+  );
+  const newTabs = () => [...document.querySelectorAll<HTMLButtonElement>('[aria-label="New tab"]')];
+  const off = () => newTabs().map((each) => each.disabled);
+  expect(off()).toEqual([false, false]);
+  // Another computer's being away is nothing to them.
+  const towerBack = await act(async () => peers.away("tower"));
+  expect(off()).toEqual([false, false]);
+  await act(async () => towerBack());
+  const back = await act(async () => peers.away("studio"));
+  expect(off()).toEqual([true, true]);
+  for (const each of newTabs()) await act(async () => each.click());
+  expect(asked).toBe(0);
+  await act(async () => back());
+  expect(off()).toEqual([false, false]);
+});
+
+test("an away computer's tabs stay as last read and only open; the window's own too", async () => {
+  const { win, away } = await studioAndTower();
+  for (const [name, title, id, other, otherTitle] of [
+    ["tower", "Docs", "babcdef02", "studio", "Cart"],
+    ["studio", "Cart", "babcdef01", "tower", "Docs"],
+  ] as const) {
+    expect(await menuOf(title)).toContain("Close tab");
+    const back = await away(name);
+    expect(document.querySelector("[role=menuitem]")).toBeNull();
+    expect(new Set(offered())).toEqual(
+      new Set(["New tab", `New tab on ${other}`, title, otherTitle, `Close ${otherTitle}`]),
+    );
+    expect(await menuOf(title)).toEqual([]);
+    await act(async () => tabNamed(title)?.click());
+    // Another computer's goes there; the window is at its own's already.
+    if (name === "tower")
+      expect(win.navigationRequests.at(-1)).toEqual({
+        view: "browse",
+        params: { tab: id },
+        on: "tower",
+        how: "navigate",
+      });
+    await back();
+    expect(offered()).toContain(`Close ${title}`);
+    expect(offered()).toContain(`New tab on ${name}`);
+  }
+});
+
+test("an agent's tab on an away computer isn't marked as at work", async () => {
+  const studio = computer("studio", [tabOf({ id: "babcdef01", title: "Cart" })], 1);
+  const tower = computer(
+    "tower",
+    [
+      tabOf({
+        id: "babcdef02",
+        title: "Docs",
+        driver: { kind: "agent", agent: CLAUDE },
+        agentAt: "acting",
+      } as Partial<TabView>),
+    ],
+    1,
+  );
+  const { peers } = await windowOver([studio, tower], "babcdef01");
+  const live = () => nav().querySelector("[aria-label$='is working here']")?.outerHTML;
+  const working = live();
+  expect(working).toBeDefined();
+  await act(async () => void peers.away("tower"));
+  expect(live()).toBeDefined();
+  expect(live()).not.toBe(working);
+});
+
+test("a search looks among the reached computers' tabs", async () => {
+  const { away } = await studioAndTower();
+  await searchFor("c");
+  expect([tabNamed("Cart"), tabNamed("Docs")].map(Boolean)).toEqual([true, true]);
+  const back = await away("tower");
+  expect([tabNamed("Cart"), tabNamed("Docs")].map(Boolean)).toEqual([true, false]);
+  await searchFor("");
+  expect(tabNamed("Docs")).toBeDefined();
+  await back();
+});
+
+test("a computer with no tabs says so only while it is reached", async () => {
+  const studio = computer("studio", [tabOf({ id: "babcdef01", title: "Cart" })], 1);
+  const { peers } = await windowOver([studio, computer("tower", [], 1)], "babcdef01");
+  expect(nav().textContent).toContain("No tabs open.");
+  await act(async () => void peers.away("tower"));
+  expect(nav().textContent).not.toContain("No tabs open.");
+});
+
+test("a computer whose Browser is still starting waits, with no list and no new tab", async () => {
+  const studio = computer("studio", [tabOf({ id: "babcdef01", title: "Cart" })], 1);
+  const tower = computer("tower", [], 0);
+  tower.run.set(browserService.view, {
+    ready: false,
+    started: "run-1",
+    tabs: [],
+    profiles: [],
+    downloads: [],
+    windows: 0,
+    grants: 0,
+    agents: [],
+  } as unknown as BrowserView);
+  const { peers } = await windowOver([studio, tower], "babcdef01");
+  expect(nav().querySelectorAll("[role=status]")).toHaveLength(1);
+  expect(nav().textContent).not.toContain("No tabs open.");
+  expect(offered()).not.toContain("New tab on tower");
+  // Away, it has the kit's line alone: no wait that can't end.
+  await act(async () => void peers.away("tower"));
+  expect([...nav().querySelectorAll("[role=status]")].map((each) => each.textContent)).toEqual([
+    "Can't reach tower now.",
+  ]);
+});

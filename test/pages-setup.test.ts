@@ -1,0 +1,322 @@
+// How a page is set up and what it says of itself beyond its content: set up
+// as Chrome before it loads, on Matter's glass, gone back where it was when
+// another window draws it; its passkey request and full screen said on its
+// tab; Browser's shortcuts and menu kept Browser's.
+import { expect, it } from "@effect/vitest";
+import type { WebContextMenu } from "@matter/sdk";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import {
+  FULLSCREEN_EXIT,
+  FULLSCREEN_OFF,
+  FULLSCREEN_ON,
+  PAGE_WHITE,
+  PASSKEY_ASKED,
+  PASSKEY_ENDED,
+  PASSKEY_STOP,
+} from "../src/devtools/guards.js";
+import { agent, codeOf, PERSON, PROFILE, type Rig, rig } from "./rig.js";
+
+/** The page says something to Browser, as its guard scripts do, in its console. */
+const say = (r: Rig, handle: string, what: string) =>
+  r.core.emit({
+    type: "cdp",
+    handle,
+    method: "Runtime.consoleAPICalled",
+    params: { type: "debug", args: [{ type: "string", value: what }] },
+  });
+
+/** What an agent reads of the page's console from the start. */
+const consoleOf = (r: Rig, handle: string) => {
+  const own = agent("own");
+  return r.calling(own, r.pages.logs(handle, own, 0)).pipe(Effect.map((logs) => logs.console));
+};
+
+it.effect(
+  "a read waiting on a page's setup ends with its call: a snapshot, a picture and the logs",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const own = agent("own");
+      // Matter never applies its directives: its setup waits.
+      r.core.knobs.configuring = Effect.never;
+      const handle = yield* r.pages.create({
+        profile: PROFILE,
+        url: "https://a.test/",
+        agent: own,
+      });
+      const reads: Fiber.Fiber<unknown, unknown>[] = [
+        yield* Effect.forkChild(r.calling(own, r.pages.snapshot(handle, {}, own))),
+        yield* Effect.forkChild(r.calling(own, r.pages.capture(handle, own))),
+        yield* Effect.forkChild(r.calling(own, r.pages.logs(handle, own, 0))),
+      ];
+      yield* r.heard(handle);
+      for (const read of reads) {
+        expect(read.pollUnsafe()).toBeUndefined();
+        yield* Fiber.interrupt(read);
+        const exit = yield* Fiber.await(read);
+        expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+      }
+    }),
+);
+
+it.effect("a page whose guest Matter makes anew goes back where it was", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const handle = yield* r.made("https://a.test/");
+    const before = (yield* r.state(handle)).document;
+    r.core.moved(handle);
+    // Its guest drawn anew, then the page it went back to, loaded.
+    const drawn = r.core.page(handle).state.document;
+    yield* r.until(
+      handle,
+      (state) =>
+        state.document !== undefined &&
+        state.document !== before &&
+        state.document !== drawn &&
+        !state.loading,
+    );
+    expect(r.core.page(handle).url).toBe("https://a.test/");
+    expect((yield* r.state(handle)).url).toBe("https://a.test/");
+  }),
+);
+
+it.effect(
+  "a page is set up as Chrome before it first loads: its client hints and window.chrome",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      yield* r.made();
+      const first = (method: string) => r.core.order.indexOf(`send ${method}`);
+      expect(first("Page.addScriptToEvaluateOnNewDocument")).toBeGreaterThanOrEqual(0);
+      expect(first("Page.addScriptToEvaluateOnNewDocument")).toBeLessThan(first("Page.navigate"));
+    }),
+);
+
+it.effect("every page, open or to come, gets the script that paints a plain page white, once", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const open = yield* r.made();
+    const scripts = (handle: string) =>
+      r.core.sent.filter(
+        (each) =>
+          each.handle === handle &&
+          each.method === "Page.addScriptToEvaluateOnNewDocument" &&
+          each.params.source === PAGE_WHITE,
+      );
+    expect(scripts(open)).toHaveLength(1);
+    // Matter's theme changing changes nothing of it.
+    yield* r.pages.setTheme("#101014");
+    expect(scripts(open)).toHaveLength(1);
+    expect(scripts(yield* r.made())).toHaveLength(1);
+  }),
+);
+
+it.effect(
+  "a page's passkey request shows on its tab at once, stays out of its logs, and the person's other way ends it",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.made();
+      say(r, handle, PASSKEY_ASKED);
+      yield* r.heard(handle);
+      expect((yield* r.state(handle)).passkey).toBe(true);
+      expect(yield* consoleOf(r, handle)).toEqual([]);
+      yield* r.pages.passkeyElsewhere(handle, PERSON);
+      expect(String(r.core.sent.at(-1)?.params.expression)).toContain(PASSKEY_STOP);
+      say(r, handle, PASSKEY_ENDED);
+      yield* r.heard(handle);
+      expect((yield* r.state(handle)).passkey).toBeUndefined();
+    }),
+);
+
+it.effect(
+  "a page leaves Browser's shortcuts to Browser: Matter takes them from it, and each comes back as Browser's",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.made();
+      const mac = process.platform === "darwin";
+      expect(r.core.page(handle).directives.shortcuts).toContainEqual(
+        mac ? { key: "l", meta: true } : { key: "l", ctrl: true },
+      );
+      r.core.emit({
+        type: "shortcut",
+        handle,
+        key: "L",
+        meta: mac,
+        ctrl: !mac,
+        alt: false,
+        shift: false,
+      });
+      const events = yield* r.happened((all) => all.some((each) => each.type === "shortcut"));
+      expect(events.filter((event) => event.type === "shortcut")).toEqual([
+        { type: "shortcut", handle, shortcut: "address" },
+      ]);
+    }),
+);
+
+it.effect(
+  "the person's right-click comes back as Browser's menu, with only what was clicked, and its edits are the page's own",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.made();
+      const raw: WebContextMenu = {
+        linkURL: "",
+        linkText: "",
+        mediaType: "none",
+        srcURL: "",
+        selectionText: "helo",
+        isEditable: true,
+        misspelledWord: "helo",
+        dictionarySuggestions: ["hello", "help"],
+        editFlags: {
+          canCut: false,
+          canCopy: true,
+          canPaste: true,
+          canSelectAll: false,
+          canUndo: false,
+          canRedo: false,
+        },
+      };
+      // One for a page that's gone is nobody's.
+      r.core.emit({ type: "context-menu", handle: "gone", at: { x: 1, y: 1 }, ...raw });
+      r.core.emit({ type: "context-menu", handle, at: { x: 40, y: 60 }, ...raw });
+      const events = yield* r.happened((all) => all.some((each) => each.type === "context-menu"));
+      expect(events.filter((event) => event.type === "context-menu")).toEqual([
+        {
+          type: "context-menu",
+          handle,
+          menu: {
+            at: { x: 40, y: 60 },
+            selection: "helo",
+            // Paste isn't Browser's menu's: ⌘V in the page pastes.
+            editable: { misspelled: "helo", suggestions: ["hello", "help"], can: ["copy"] },
+          },
+        },
+      ]);
+      const keys = () =>
+        r.core.sent
+          .filter((each) => each.method.startsWith("Input."))
+          .map((each) => [each.method, each.params.text]);
+      // The page's own edits run in the page, as the person's; no DevTools
+      // editing command.
+      yield* r.pages.edit(handle, "copy", PERSON);
+      expect(
+        r.core.sent.filter((each) => String(each.params.expression).includes("execCommand")).at(-1)
+          ?.params,
+      ).toMatchObject({ userGesture: true });
+      expect(keys()).toEqual([]);
+      // A suggestion takes the place of the misspelled word the right-click chose.
+      const page = r.core.page(handle);
+      page.selected = ["helo"];
+      yield* r.pages.edit(handle, { word: "hello", replacing: "helo" }, PERSON);
+      expect(keys()).toEqual([["Input.insertText", "hello"]]);
+      // Where the right-click chose nothing, the word at the caret is chosen.
+      page.selected = ["", "helo"];
+      yield* r.pages.edit(handle, { word: "hello", replacing: "helo" }, PERSON);
+      expect(keys().slice(1)).toEqual([["Input.insertText", "hello"]]);
+      // A word that isn't there any more is left alone.
+      page.selected = ["", "other"];
+      expect(
+        yield* codeOf(r.pages.edit(handle, { word: "hello", replacing: "helo" }, PERSON)),
+      ).toBe("WEB_EDIT_MOVED");
+      expect(keys().filter(([method]) => method === "Input.insertText")).toHaveLength(2);
+    }),
+);
+
+it.effect(
+  "a page in full screen says so on its tab, until it leaves, Browser ends it, or a new page comes",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.made();
+      say(r, handle, FULLSCREEN_ON);
+      yield* r.heard(handle);
+      expect((yield* r.state(handle)).fullscreen).toBe(true);
+      // Browser's word, never the page's log.
+      expect(yield* consoleOf(r, handle)).toEqual([]);
+      say(r, handle, FULLSCREEN_OFF);
+      yield* r.heard(handle);
+      expect((yield* r.state(handle)).fullscreen).toBeUndefined();
+      say(r, handle, FULLSCREEN_ON);
+      yield* r.heard(handle);
+      yield* r.pages.exitFullscreen(handle, PERSON);
+      expect(String(r.core.sent.at(-1)?.params.expression)).toContain(FULLSCREEN_EXIT);
+      // A new document starts out of full screen.
+      r.core.wander(handle, "https://b.test/");
+      yield* r.until(handle, (state) => state.url === "https://b.test/");
+      expect((yield* r.state(handle)).fullscreen).toBeUndefined();
+    }),
+);
+
+it.effect(
+  "a page says itself again only when what it says changed: DevTools events that change nothing of it publish nothing",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.made();
+      let said = 0;
+      const watching = yield* r.pages.changes(handle).pipe(
+        Stream.runForEach(() =>
+          Effect.sync(() => {
+            said += 1;
+          }),
+        ),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* r.heard(handle);
+      const before = said;
+      // A busy page: events Browser keeps nothing of, and a request still on its way.
+      for (let n = 0; n < 50; n++) {
+        r.core.emit({
+          type: "cdp",
+          handle,
+          method: "Network.dataReceived",
+          params: { requestId: "q" },
+        });
+        r.core.emit({ type: "cdp", handle, method: "Page.frameResized", params: {} });
+      }
+      r.core.emit({
+        type: "cdp",
+        handle,
+        method: "Network.requestWillBeSent",
+        params: {
+          requestId: "q1",
+          request: { method: "GET", url: "https://a.test/x" },
+          type: "XHR",
+        },
+      });
+      // What changes what the page says of itself is said, once.
+      say(r, handle, FULLSCREEN_ON);
+      yield* r.until(handle, (state) => state.fullscreen === true);
+      // The barrier's own word (the page's sound) is one more.
+      yield* r.heard(handle);
+      expect(said - before).toBe(2);
+      yield* Fiber.interrupt(watching);
+    }),
+);
+
+it.effect(
+  "a page whose guest is drawn anew before its first load commits still goes to its address, never left blank and loading",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      let first = true;
+      // The first navigation is on its way as Matter draws the guest anew (a
+      // window restoring at a restart, the place that asks moving).
+      r.core.knobs.instead = (sent) => {
+        if (sent.method !== "Page.navigate" || !first) return undefined;
+        first = false;
+        r.core.moved(sent.handle);
+        return Effect.succeed({ frameId: "main" });
+      };
+      const handle = yield* r.pages.create({ profile: PROFILE, url: "https://a.test/" });
+      yield* r.until(handle, (state) => state.url === "https://a.test/" && !state.loading);
+      expect(r.core.page(handle).url).toBe("https://a.test/");
+    }),
+);
