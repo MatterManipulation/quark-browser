@@ -216,7 +216,10 @@ test("Enter with no suggestion goes to what was typed; Escape puts the address b
 });
 
 test("the address bar leaves no wait behind it when it goes right after a blur", () => {
-  vi.useFakeTimers();
+  // Only the bar's kind of wait is faked: jsdom keeps one setInterval for every
+  // later animation frame and focus fix, and one started on a fake clock here
+  // would never fire again, leaving the rest of this file's frames unrun.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
     draw(
       addressService([]).window(
