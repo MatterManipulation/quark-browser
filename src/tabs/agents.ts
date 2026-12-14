@@ -5,6 +5,7 @@ import type { CallAgent } from "@matter/sdk";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
+import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { Core } from "./core.js";
@@ -17,30 +18,55 @@ export const AGENTS_KEPT = 100;
  * nothing changes when it is the one heard last, as it is now. */
 export const remember = (core: Core, agent: CallAgent) =>
   SubscriptionRef.updateSome(core.state, (all) => {
-    if (Equal.equals([...all.agents.values()].at(-1), agent)) return Option.none();
+    let last: CallAgent | undefined;
+    for (const each of all.agents.values()) last = each;
+    if (Equal.equals(last, agent)) return Option.none();
     const agents = new Map(all.agents);
     agents.delete(agent.id);
     agents.set(agent.id, agent);
-    return Option.some({ ...all, agents: new Map([...agents].slice(-AGENTS_KEPT)) });
+    while (agents.size > AGENTS_KEPT) {
+      const oldest = agents.keys().next().value;
+      if (oldest === undefined) break;
+      agents.delete(oldest);
+    }
+    return Option.some({ ...all, agents });
   });
 
-/** Counts a call in or out of a tab, while the tab is there: answers whether it was. */
+/** Counts a call in or out of a tab, while the tab is there: answers whether
+ * it was there and whether all calls on it have now finished. */
 const moved = (core: Core, tab: string, by: 1 | -1, ended?: number) =>
-  SubscriptionRef.modifySome(core.state, (all) => {
-    if (!tabOf(all, tab)) return [false, Option.none<TabsState>()] as const;
-    const before = all.activity.get(tab) ?? { calls: 0, ended: 0 };
-    const activity = new Map(all.activity).set(tab, {
-      calls: Math.max(0, before.calls + by),
-      ended: ended ?? before.ended,
-    });
-    return [true, Option.some({ ...all, activity })] as const;
+  SubscriptionRef.modifySome<TabsState, { readonly present: boolean; readonly idle: boolean }>(
+    core.state,
+    (all) => {
+      if (!tabOf(all, tab))
+        return [{ present: false, idle: false }, Option.none<TabsState>()] as const;
+      const before = all.activity.get(tab) ?? { calls: 0, ended: 0 };
+      const calls = Math.max(0, before.calls + by);
+      const activity = new Map(all.activity).set(tab, {
+        calls,
+        ended: ended ?? before.ended,
+      });
+      return [{ present: true, idle: calls === 0 }, Option.some({ ...all, activity })] as const;
+    },
+  );
+
+/** Refreshes the view for `tab` only if the tab still exists and no new call started. */
+const nudgeIfIdle = (core: Core, tab: string) =>
+  SubscriptionRef.updateSome(core.state, (all) => {
+    const at = all.activity.get(tab);
+    return tabOf(all, tab) && at && at.calls === 0 ? Option.some({ ...all }) : Option.none();
   });
 
-/** Says the tabs again once what they show of an agent at work has lapsed. */
-const lapse = (core: Core, after: number) =>
-  Effect.sleep(after).pipe(
-    Effect.andThen(SubscriptionRef.update(core.state, (all) => ({ ...all }))),
-    Effect.forkIn(core.scope),
+/** Schedules at most one timer fiber per tab to refresh acting/working state once idle. */
+const lapse = (core: Core, tab: string) =>
+  FiberMap.run(
+    core.lapses,
+    tab,
+    Effect.sleep(ACTING_MS).pipe(
+      Effect.andThen(nudgeIfIdle(core, tab)),
+      Effect.andThen(Effect.sleep(WORKING_MS - ACTING_MS)),
+      Effect.andThen(nudgeIfIdle(core, tab)),
+    ),
   );
 
 /** Runs an agent's call on a tab, which shows the agent at work there while
@@ -48,12 +74,11 @@ const lapse = (core: Core, after: number) =>
  * keeps nothing of it. */
 export const during = <A, E, R>(core: Core, tab: string, work: Effect.Effect<A, E, R>) =>
   Effect.acquireUseRelease(
-    moved(core, tab, 1),
+    FiberMap.remove(core.lapses, tab).pipe(Effect.andThen(moved(core, tab, 1))),
     () => work,
     () =>
       Effect.gen(function* () {
-        if (!(yield* moved(core, tab, -1, yield* Clock.currentTimeMillis))) return;
-        yield* lapse(core, ACTING_MS);
-        yield* lapse(core, WORKING_MS);
+        const { present, idle } = yield* moved(core, tab, -1, yield* Clock.currentTimeMillis);
+        if (present && idle) yield* lapse(core, tab);
       }),
   );

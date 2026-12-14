@@ -318,6 +318,26 @@ export function fakeCore() {
     const declaration = String(params.functionDeclaration);
     const args = (params.arguments as { value?: unknown; objectId?: string }[] | undefined) ?? [];
     const node = Number(String(params.objectId).slice(5));
+    // Combined pre-action check: coverage, disabled, file picker, and landing watch.
+    if (declaration.includes("file-picker")) {
+      const over = args[0]?.objectId ? Number(String(args[0].objectId).slice(5)) : undefined;
+      if (over !== undefined && over !== node && page.holds) {
+        const same =
+          page.holds.some(([outer, inner]) => outer === node && inner === over) ||
+          page.holds.some(([outer, inner]) => outer === over && inner === node);
+        if (!same) return "covered";
+      }
+      if (args[1]?.value && page.disabled.includes(node)) return "disabled";
+      if (args[2]?.value && (page.picksFile ?? []).includes(node)) return "file-picker";
+      if (args[3]?.value)
+        page.landing = {
+          target: node,
+          aimed: over ?? node,
+          judging: args[3].value === "move" ? "move" : "press",
+          answers: [],
+        };
+      return "ok";
+    }
     // Where Browser's input landed: noted, then asked whether it reached `node`.
     if (declaration.includes("browser.landed")) {
       if (declaration.includes("addEventListener")) {
@@ -380,6 +400,7 @@ export function fakeCore() {
   };
 
   const evaluated = (page: FakePage, expression: string) => {
+    if (expression.includes("MutationObserver")) return { value: true };
     if (expression.includes("matter.scroll"))
       return {
         value: expression.includes("delete window")
@@ -469,8 +490,18 @@ export function fakeCore() {
       }
       case "DOM.getNodeForLocation":
         return { backendNodeId: nodeAt({ x: Number(params.x), y: Number(params.y) }) };
-      case "Runtime.evaluate":
-        return { result: evaluated(page, String(params.expression)) };
+      case "Runtime.evaluate": {
+        const expression = String(params.expression);
+        if (expression.includes("browser.quiet"))
+          return {
+            result: {
+              value: expression.includes("MutationObserver")
+                ? undefined
+                : { done: true, idle: 120, active: false },
+            },
+          };
+        return { result: evaluated(page, expression) };
+      }
       case "Runtime.callFunctionOn":
         // Browser's own file field, which the page never holds.
         if (String(params.functionDeclaration).includes("own.multiple = true"))

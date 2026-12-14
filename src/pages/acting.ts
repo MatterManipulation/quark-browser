@@ -5,26 +5,29 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { SCROLL_KEYS } from "../devtools/keys.js";
 import type { Link, LinkFailure } from "../devtools/link.js";
 import { type Mirror, since } from "../devtools/mirror.js";
-import { describe } from "../devtools/reads.js";
 import { runScript, type ScriptValue, terminate } from "../devtools/script.js";
 import {
+  type ActChecks,
+  type Aimed,
   aim,
   answerDialog,
-  disabled,
   edit as editInPage,
   heldBack,
   insertText,
   exitFullscreen as leaveFullscreen,
   perform,
-  picksFile,
   pictureInPicture,
-  quiet,
+  pollQuiet,
+  prepare,
   selected,
   selectWord,
   stopPasskey,
+  watchQuiet,
   within,
 } from "../devtools/steps.js";
 import { attach, fileField } from "../devtools/upload.js";
@@ -32,7 +35,6 @@ import {
   BadInput,
   EditMoved,
   FieldChanged,
-  FilePicker,
   NoDialog,
   NotFileField,
   TargetDisabled,
@@ -51,14 +53,62 @@ import type {
   WebAction,
   WebDialogAnswer,
   WebPageDialog,
-  WebRect,
 } from "./model.js";
 import { stopped } from "./navigating.js";
-import { type Happening, type Surface, until } from "./surface.js";
+import { type Happening, type PageRecord, type Surface, until } from "./surface.js";
 
-/** How an action's effect settles: a moment for a navigation to start, how
- * long the page must stay quiet, and the cap on the whole wait. */
-const SETTLE = { startMs: 100, quietMs: 300, capMs: 3_000 };
+/** How an action's effect settles:
+ * - `fastMs`: initial quiet window for synchronous actions (`select`, `type`
+ *   without submit, non-Enter/non-scroll `press`), extended to `quietMs` if
+ *   the action triggers DOM/scroll/network activity.
+ * - `quietMs`: quiet window for clicks, hovers, submits, scrolls, drags, and
+ *   any action that produced async activity.
+ * - `pollMs`: backend check interval while waiting on action-triggered XHR/Fetch.
+ * - `netCapMs`: ceiling on waiting for new XHR/Fetch headers so a re-issued
+ *   long-poll or stream falls back to DOM quiet instead of hitting `capMs`.
+ * - `capMs`: hard ceiling on the whole wait. */
+const SETTLE = {
+  startMs: 100,
+  fastMs: 60,
+  quietMs: 120,
+  pollMs: 40,
+  netCapMs: 1_000,
+  capMs: 3_000,
+};
+
+const initialQuietMs = (action: WebAction | undefined): number => {
+  if (!action) return SETTLE.quietMs;
+  if (action.kind === "select") return SETTLE.fastMs;
+  if (action.kind === "type" && !action.submit) return SETTLE.fastMs;
+  if (
+    action.kind === "press" &&
+    action.key !== "Enter" &&
+    action.key !== "Space" &&
+    !(action.key in SCROLL_KEYS)
+  )
+    return SETTLE.fastMs;
+  return SETTLE.quietMs;
+};
+
+const hasNewFetch = (mirror: Mirror, prior: ReadonlySet<string>) => {
+  for (const [id, req] of mirror.requests) {
+    if (!prior.has(id) && (req.type === "XHR" || req.type === "Fetch")) return true;
+  }
+  return false;
+};
+
+const latestFetchAt = (mirror: Mirror, netCursor: number): number => {
+  let latest = -1;
+  for (const entry of mirror.network.entries) {
+    if (
+      entry.seq > netCursor &&
+      (entry.type === "XHR" || entry.type === "Fetch") &&
+      entry.at > latest
+    )
+      latest = entry.at;
+  }
+  return latest;
+};
 
 /** What each action does, as a card names it. */
 const ACTED: Record<WebAction["kind"], string> = {
@@ -80,35 +130,55 @@ export const nodeOf = (action: WebAction): number | undefined => {
   return action.node;
 };
 
-/** Aims an action's targets right before it goes. */
-const aimAll = (link: Link, action: WebAction) =>
-  Effect.gen(function* () {
-    const aimAt = (target: Target) =>
-      "node" in target ? aim(link, target.node) : within(link, target.at);
-    const node = nodeOf(action);
-    const at: Point & { box?: WebRect; hit?: number } =
-      action.kind === "press"
-        ? { x: 0, y: 0 }
-        : action.kind === "drag"
-          ? yield* aimAt(action.from)
-          : "target" in action
-            ? yield* aimAt(action.target)
-            : node === undefined
-              ? { x: 1, y: 1 }
-              : yield* aim(link, node);
-    const to = action.kind === "drag" ? yield* aimAt(action.to) : undefined;
-    return { node, at, ...(to ? { to } : {}) };
-  });
+/** What `action` needs checked on its target element before input goes. */
+const checksFor = (action: WebAction): ActChecks => ({
+  ...(action.kind !== "scroll" && action.kind !== "hover" ? { disabled: true } : {}),
+  ...(action.kind === "click" || action.kind === "press" ? { picksFile: true } : {}),
+  ...(action.kind === "hover"
+    ? { judging: "move" as const }
+    : action.kind === "click" || action.kind === "type" || action.kind === "drag"
+      ? { judging: "press" as const }
+      : {}),
+});
 
-/** What an agent can't act on: an element the page disabled, and a file
- * field, whose picker opens on the person's screen, for them to choose in. */
-const actable = (link: Link, action: WebAction, node: number | undefined) =>
+/** Aims and checks an action's targets right before input goes. */
+const aimAll = (link: Link, surface: Surface, action: WebAction) =>
   Effect.gen(function* () {
-    if (node === undefined) return;
-    if (action.kind !== "scroll" && action.kind !== "hover")
-      if (yield* disabled(link, node)) return yield* new TargetDisabled();
-    if (action.kind === "click" || action.kind === "press")
-      if (yield* picksFile(link, node)) return yield* new FilePicker();
+    const checks = checksFor(action);
+    const node = nodeOf(action);
+    if (action.kind === "press") {
+      const target = node !== undefined ? yield* prepare(link, node, checks) : undefined;
+      return { node, at: { x: 0, y: 0 }, ...(target ? { target } : {}) } satisfies Aimed;
+    }
+    const scale = readScale(link, surface);
+    const aimTarget = (target: Target, check: ActChecks, withDescription: boolean) =>
+      "node" in target
+        ? aim(link, target.node, check, withDescription, scale)
+        : within(link, target.at, scale);
+    const aimedFrom = (
+      primary: Effect.Success<ReturnType<typeof aim>> | Effect.Success<ReturnType<typeof within>>,
+      to?: Point,
+    ): Aimed => ({
+      node,
+      at: {
+        x: primary.x,
+        y: primary.y,
+        ...("box" in primary ? { box: primary.box, hit: primary.hit } : {}),
+      },
+      view: primary.view,
+      ...("target" in primary && primary.target ? { target: primary.target } : {}),
+      ...("noted" in primary && primary.noted ? { noted: primary.noted } : {}),
+      ...("described" in primary && primary.described ? { described: primary.described } : {}),
+      ...(to ? { to } : {}),
+    });
+    if (action.kind === "drag") {
+      const from = yield* aimTarget(action.from, checks, true);
+      const to = yield* aimTarget(action.to, {}, false);
+      return aimedFrom(from, to);
+    }
+    if ("target" in action) return aimedFrom(yield* aimTarget(action.target, checks, true));
+    if (node === undefined) return { node, at: { x: 1, y: 1 } } satisfies Aimed;
+    return aimedFrom(yield* aim(link, node, checks, true, scale));
   });
 
 /** Where the agent's pointer goes, for the window to show. */
@@ -117,19 +187,143 @@ const pointed = (surface: Surface) => (where: Point) =>
     Effect.flatMap((at) => change(surface, (record) => ({ ...record, pointer: { ...where, at } }))),
   );
 
-/** After an action: a moment for a navigation to start, then the load and a
- * quiet DOM, within a cap. False when the page was still busy. */
-const settle = (inner: Inner, surface: Surface) =>
+/** Watches DOM mutations, scroll, and action-triggered XHR/Fetch on the
+ * backend clock (immune to background-tab timer throttling and holding no
+ * long-lived CDP evaluate open across waits). */
+const waitQuiet = (
+  inner: Inner,
+  surface: Surface,
+  record: PageRecord,
+  priorRequests: ReadonlySet<string>,
+  netCursor: number,
+  initialMs: number,
+  started: (r: PageRecord) => boolean,
+) =>
   Effect.gen(function* () {
-    yield* Effect.sleep(SETTLE.startMs);
-    const loaded = yield* until(surface, (record) => !record.facts.loading).pipe(
-      Effect.timeoutOption(SETTLE.capMs - SETTLE.startMs),
-    );
-    if (Option.isNone(loaded) || !loaded.value.core) return false;
-    const link = ownLink(inner, surface, loaded.value.core.revision);
-    return yield* quiet(link, SETTLE.quietMs, SETTLE.capMs).pipe(
+    if (!record.core) return { kind: "failed" as const };
+    const link = ownLink(inner, surface, record.core.revision);
+    const watched = yield* watchQuiet(link).pipe(
+      Effect.as(true),
       Effect.catch(() => Effect.succeed(false)),
     );
+    if (!watched) return { kind: "failed" as const };
+
+    const pause = (ms: number) =>
+      Effect.raceFirst(
+        Effect.sleep(ms).pipe(Effect.as("slept" as const)),
+        until(surface, started).pipe(Effect.as("navigated" as const)),
+      );
+
+    const start = yield* Clock.currentTimeMillis;
+    const deadline = start + SETTLE.capMs;
+    const netDeadline = start + SETTLE.netCapMs;
+    let needMs = initialMs;
+    let sleepMs = initialMs;
+    let lastNetAt = -1;
+
+    while (true) {
+      if (sleepMs > 0) {
+        const left = deadline - (yield* Clock.currentTimeMillis);
+        if (left <= 0) break;
+        if ((yield* pause(Math.min(sleepMs, left))) === "navigated")
+          return { kind: "navigated" as const };
+        sleepMs = 0;
+      }
+
+      const t = yield* Clock.currentTimeMillis;
+
+      // Wait for action-triggered XHR/Fetch requests up to `netCapMs`, then fall back to DOM quiet.
+      const mirror = yield* Ref.get(surface.mirror);
+      if (t < netDeadline && hasNewFetch(mirror, priorRequests)) {
+        if (t >= deadline) break;
+        lastNetAt = t;
+        needMs = SETTLE.quietMs;
+        sleepMs = Math.min(SETTLE.pollMs, netDeadline - t);
+        continue;
+      }
+
+      const finishedAt = latestFetchAt(mirror, netCursor);
+      if (finishedAt > lastNetAt) {
+        lastNetAt = finishedAt;
+        needMs = SETTLE.quietMs;
+      }
+
+      // After network clears, allow `needMs` for response handlers to mutate the DOM.
+      if (lastNetAt >= 0) {
+        const netWait = needMs - (t - lastNetAt);
+        if (netWait > 0) {
+          if (t >= deadline) break;
+          sleepMs = netWait;
+          continue;
+        }
+      }
+
+      const sample = yield* pollQuiet(link, needMs, SETTLE.quietMs).pipe(
+        Effect.catch(() => Effect.succeed(undefined)),
+      );
+      if (!sample) return { kind: "failed" as const };
+      if (sample.done) return { kind: "quiet" as const, done: true };
+      if (t >= deadline) break;
+      if (sample.active) needMs = SETTLE.quietMs;
+      sleepMs = Math.max(25, Math.ceil(needMs - sample.idle));
+    }
+
+    const cur = yield* now(surface);
+    if (!cur.dialog && cur.core?.document === record.core.document)
+      yield* pollQuiet(link, -1).pipe(Effect.ignore);
+    return { kind: "quiet" as const, done: false };
+  });
+
+/** After an action: watches DOM quiet and action-triggered XHR/Fetch on the
+ * backend clock while racing against navigation or directive blocks; if a
+ * navigation starts, waits for the load and then a quiet DOM on the new
+ * document, within a cap. */
+const settle = (
+  inner: Inner,
+  surface: Surface,
+  beforeDoc: string | undefined,
+  priorRequests: ReadonlySet<string>,
+  netCursor: number,
+  initialMs: number,
+) =>
+  Effect.gen(function* () {
+    const started = (record: PageRecord) =>
+      record.facts.loading || record.core?.document !== beforeDoc || record.blocked !== undefined;
+    const initial = yield* now(surface);
+    if (initial.blocked !== undefined) return true;
+    if (!started(initial)) {
+      const first = yield* waitQuiet(
+        inner,
+        surface,
+        initial,
+        priorRequests,
+        netCursor,
+        initialMs,
+        started,
+      );
+      if (first.kind === "quiet") return first.done;
+      if (first.kind === "failed") {
+        // A context destroyed by navigation can beat Matter's navigation event by a moment.
+        const moving = yield* until(surface, started).pipe(Effect.timeoutOption(SETTLE.startMs));
+        if (Option.isNone(moving)) return false;
+      }
+    }
+    if ((yield* now(surface)).blocked !== undefined) return true;
+    const loaded = yield* until(surface, (record) => !record.facts.loading).pipe(
+      Effect.timeoutOption(SETTLE.capMs),
+    );
+    if (Option.isNone(loaded) || !loaded.value.core) return false;
+    const postLoadCursor = (yield* Ref.get(surface.mirror)).network.cursor;
+    const after = yield* waitQuiet(
+      inner,
+      surface,
+      loaded.value,
+      new Set(),
+      postLoadCursor,
+      SETTLE.quietMs,
+      (record) => record.blocked !== undefined,
+    );
+    return after.kind === "quiet" && after.done;
   });
 
 /** Errors the page logged after `cursor`, as an action says them. */
@@ -154,16 +348,17 @@ const did = (
   at: At,
   submits: Submits,
   node: number | undefined,
+  target: string | undefined,
   happened: readonly Happening[],
   logged: number,
 ) =>
   Effect.gen(function* () {
     const before = at.record.core?.document;
-    const after = yield* now(at.surface);
+    const [after, mirror] = yield* Effect.all([now(at.surface), Ref.get(at.surface.mirror)]);
     // A submit the browser held back: the page stayed, and the field it named says why.
     const invalid =
       submits && node !== undefined && after.core?.document === before
-        ? yield* heldBack(at.link, node, submits === "enter").pipe(
+        ? yield* heldBack(at.link, node, submits === "enter", target).pipe(
             Effect.catch(() => Effect.succeed(undefined)),
           )
         : undefined;
@@ -172,16 +367,16 @@ const did = (
     return {
       url: after.facts.url,
       navigated: after.core?.document !== before,
-      ...(after.mirror.dialog ? { dialog: after.mirror.dialog } : {}),
+      ...(after.dialog ? { dialog: after.dialog } : {}),
       // Matter's word decides: a window.open it made a tab is no window of its own.
       ...(popup?.kind === "popup"
         ? { opened: { url: popup.url } }
-        : after.mirror.opened
-          ? { window: after.mirror.opened }
+        : mirror.opened
+          ? { window: mirror.opened }
           : {}),
       ...(invalid ? { invalid } : {}),
-      ...(after.mirror.prompted ? { prompted: after.mirror.prompted } : {}),
-      ...errorsSince(after.mirror, logged),
+      ...(mirror.prompted ? { prompted: mirror.prompted } : {}),
+      ...errorsSince(mirror, logged),
     };
   });
 
@@ -189,15 +384,15 @@ const did = (
  * holds the page's scripts until it is answered, so Browser asks nothing more
  * of the page, neither whether it settled nor what its form said. */
 const heldByDialog = (surface: Surface) =>
-  now(surface).pipe(
+  Effect.all([now(surface), Ref.get(surface.mirror)]).pipe(
     Effect.map(
-      ({ facts, mirror }): WebActed => ({
+      ([{ facts, dialog }, { prompted }]): WebActed => ({
         url: facts.url,
         navigated: false,
         // One answered already, by the person say, leaves the page going on.
-        settled: mirror.dialog !== undefined,
-        ...(mirror.dialog ? { dialog: mirror.dialog } : {}),
-        ...(mirror.prompted ? { prompted: mirror.prompted } : {}),
+        settled: dialog !== undefined,
+        ...(dialog ? { dialog } : {}),
+        ...(prompted ? { prompted } : {}),
       }),
     ),
   );
@@ -209,24 +404,39 @@ const witnessed = <E, R>(
   at: At,
   submits: Submits,
   node: number | undefined,
+  target: string | undefined,
+  initialMs: number,
   go: Effect.Effect<void, E, R>,
 ) =>
   Effect.gen(function* () {
     const { surface } = at;
-    const logged = (yield* now(surface)).mirror.console.cursor;
+    const beforeMirror = yield* Ref.get(surface.mirror);
+    const logged = beforeMirror.console.cursor;
+    const netCursor = beforeMirror.network.cursor;
+    const priorRequests = new Set(beforeMirror.requests.keys());
     // Heard from before it goes: a new tab the page opens as it is acted on.
     const happened = yield* PubSub.subscribe(surface.happened);
-    yield* change(surface, ({ blocked: _blocked, ...record }) => ({
-      ...record,
-      mirror: withoutAsked(record.mirror),
-    }));
+    yield* Ref.update(surface.mirror, withoutAsked);
+    yield* SubscriptionRef.updateSome(surface.record, (record) => {
+      if (record.blocked === undefined) return Option.none();
+      const { blocked: _blocked, ...rest } = record;
+      return Option.some(rest);
+    });
     yield* go;
-    const settled = yield* settle(inner, surface);
+    const settled = yield* settle(
+      inner,
+      surface,
+      at.record.core?.document,
+      priorRequests,
+      netCursor,
+      initialMs,
+    );
     const after = yield* did(
       inner,
       at,
       submits,
       node,
+      target,
       yield* PubSub.takeUpTo(happened, 64),
       logged,
     );
@@ -237,21 +447,24 @@ const witnessed = <E, R>(
 const acted = (inner: Inner, at: At, action: WebAction) =>
   Effect.gen(function* () {
     const { surface, link } = at;
-    const aimed = yield* aimAll(link, action);
-    yield* actable(link, action, aimed.node);
-    const described = aimed.node === undefined ? undefined : yield* describe(link, aimed.node);
+    const aimed = yield* aimAll(link, surface, action);
     const after = yield* witnessed(
       inner,
       at,
       submitsBy(action),
       aimed.node,
-      // The window draws the agent's pointer at the page's scale as it acts.
-      readScale(link, surface).pipe(Effect.andThen(perform(link, action, aimed, pointed(surface)))),
+      aimed.target,
+      initialQuietMs(action),
+      // `aimAll` already updated the page's scale via `readScale` when aiming;
+      // un-aimed steps (`press`, un-aimed `scroll`) still refresh scale first.
+      (aimed.view ? Effect.void : readScale(link, surface)).pipe(
+        Effect.andThen(perform(link, action, aimed, pointed(surface))),
+      ),
     );
     return {
       ...after,
-      ...(described && aimed.at.box
-        ? { target: { role: described.role, name: described.name, box: aimed.at.box } }
+      ...(aimed.described && aimed.at.box
+        ? { target: { role: aimed.described.role, name: aimed.described.name, box: aimed.at.box } }
         : {}),
     } satisfies WebActed;
   });
@@ -308,6 +521,8 @@ export const upload = (
             at,
             undefined,
             asked.node,
+            undefined,
+            SETTLE.quietMs,
             attach(at.link, node, asked, paths, unchanged(files)).pipe(
               Effect.flatMap((given) => (given ? Effect.void : Effect.fail(new FieldChanged()))),
             ),
@@ -358,9 +573,9 @@ export const evaluate = (
     runScript(link, script, SCRIPT_MS, endScript(inner, surface, record.core?.document)).pipe(
       Effect.map((value): Evaluated => ({ value })),
       Effect.raceFirst(
-        until(surface, ({ mirror }) => mirror.dialog !== undefined).pipe(
-          Effect.flatMap(({ mirror }) =>
-            mirror.dialog ? Effect.succeed<Evaluated>({ dialog: mirror.dialog }) : Effect.never,
+        until(surface, ({ dialog }) => dialog !== undefined).pipe(
+          Effect.flatMap(({ dialog }) =>
+            dialog ? Effect.succeed<Evaluated>({ dialog }) : Effect.never,
           ),
         ),
       ),
@@ -371,8 +586,8 @@ const ANSWER: Change = { what: "answer the page's dialog" };
 const answer = (to: WebDialogAnswer) => (at: At) =>
   now(at.surface).pipe(
     Effect.flatMap(
-      ({ mirror }): Effect.Effect<void, LinkFailure | NoDialog> =>
-        mirror.dialog
+      ({ dialog }): Effect.Effect<void, LinkFailure | NoDialog> =>
+        dialog
           ? Effect.asVoid(answerDialog(at.link, to.accept, to.text))
           : Effect.fail(new NoDialog()),
     ),

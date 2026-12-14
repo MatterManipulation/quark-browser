@@ -6,7 +6,9 @@ import * as Effect from "effect/Effect";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import type { Mirror } from "../devtools/mirror.js";
 import { goBy, goTo, stopLoading } from "../devtools/steps.js";
 import { LoadFailed, logged, NoHistory } from "../failures.js";
 import { stoppedAt } from "../policy.js";
@@ -41,8 +43,8 @@ export const stopped = (inner: Inner, surface: Surface, url: string) =>
   );
 
 /** The page a navigation reached, as it says of itself: its status only when the server failed. */
-const reached = (record: PageRecord): WebNavigated => {
-  const status = record.mirror.statuses.get(record.facts.url);
+const reached = (record: PageRecord, mirror: Mirror): WebNavigated => {
+  const status = mirror.statuses.get(record.facts.url);
   return {
     outcome: "page",
     url: record.facts.url,
@@ -115,9 +117,9 @@ const outcome = (
       return yield* stopped(inner, surface, record.blocked);
     // Its title is read before its load ends: the answer is the new page's.
     yield* until(surface, (each) => !each.facts.loading).pipe(Effect.timeoutOption(LOAD_MS));
-    const loaded = yield* now;
+    const [loaded, mirror] = yield* Effect.all([now, Ref.get(surface.mirror)]);
     if (loaded.blocked !== undefined) return yield* stopped(inner, surface, loaded.blocked);
-    return reached(loaded);
+    return reached(loaded, mirror);
   });
 
 /** Goes somewhere for an agent, and answers what it became. */
@@ -134,7 +136,13 @@ export const navigate = (inner: Inner, handle: WebHandle, to: WebNavigation, act
           }
         });
         yield* start(at, to);
-        if (to.kind === "stop") return reached(yield* SubscriptionRef.get(at.surface.record));
+        if (to.kind === "stop") {
+          const [record, mirror] = yield* Effect.all([
+            SubscriptionRef.get(at.surface.record),
+            Ref.get(at.surface.mirror),
+          ]);
+          return reached(record, mirror);
+        }
         return yield* outcome(inner, at.surface, at.record.core?.document, downloaded);
       }),
     ),

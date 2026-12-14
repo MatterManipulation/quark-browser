@@ -3,7 +3,7 @@
 // another window draws it; its passkey request and full screen said on its
 // tab; Browser's shortcuts and menu kept Browser's.
 import { expect, it } from "@effect/vitest";
-import type { WebContextMenu } from "@matter/sdk";
+import { type WebContextMenu, WebFailed } from "@matter/sdk";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -318,5 +318,34 @@ it.effect(
       const handle = yield* r.pages.create({ profile: PROFILE, url: "https://a.test/" });
       yield* r.until(handle, (state) => state.url === "https://a.test/" && !state.loading);
       expect(r.core.page(handle).url).toBe("https://a.test/");
+    }),
+);
+
+it.effect(
+  "a page whose revision moves while setup is in flight retries on the new revision without duplicating init scripts",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      let bumped = false;
+      r.core.knobs.instead = (sent) => {
+        if (sent.method !== "Runtime.evaluate" || bumped) return undefined;
+        bumped = true;
+        const page = r.core.page(sent.handle);
+        page.state = { ...page.state, revision: "r-bumped", document: "blank.2" };
+        r.core.emit({ type: "state", state: structuredClone(page.state) });
+        return Effect.fail(
+          new WebFailed({
+            reason: "WEB_STALE_REVISION",
+            description: "The page has changed since it was read.",
+          }),
+        );
+      };
+      const handle = yield* r.pages.create({ profile: PROFILE, url: "https://a.test/" });
+      yield* r.until(handle, (state) => state.url === "https://a.test/" && !state.loading);
+      expect(r.core.page(handle).url).toBe("https://a.test/");
+      const scripts = r.core.sent.filter(
+        (each) => each.handle === handle && each.method === "Page.addScriptToEvaluateOnNewDocument",
+      );
+      expect(scripts).toHaveLength(2);
     }),
 );

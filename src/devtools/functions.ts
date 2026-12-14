@@ -185,6 +185,21 @@ export const PICKS_FILE = `function () {
   const field = element.matches("label") ? element.control : element.closest("label") ? element.closest("label").control : element;
   return !!field && field.localName === "input" && field.type === "file";
 }`;
+/** Checks an element before input goes to it, in one turn of the page:
+ * whether `over` (when distinct) belongs to the same target, whether the
+ * element is disabled or opens a file picker, and (when `judging` is given)
+ * watches where the input about to follow lands. */
+export const PREPARE_ACT = `function (over, checkDisabled, checkFile, judging) {
+  const contains = (${CONTAINS});
+  if (over && !contains.call(this, over) && !contains.call(over, this)) return "covered";
+  if (checkDisabled && (${DISABLED}).call(this)) return "disabled";
+  if (checkFile && (${PICKS_FILE}).call(this)) return "file-picker";
+  if (judging) {
+    try { (${NOTE_LANDING}).call(this, over || this, judging); }
+    catch { return "ok-unnoted"; }
+  }
+  return "ok";
+}`;
 /** The file field an element names, as an object: itself, the field a
  * label of it is for, else the nearest one around it, as an upload widget's
  * button stands beside its hidden field: the first of it and its three
@@ -286,21 +301,49 @@ export const WAIT_FOR = `function (text, gone, ms) {
     const timer = setTimeout(() => { observer.disconnect(); resolve(false); }, ms);
   });
 }`;
-export const QUIET = `function (quietMs, capMs) {
-  return new Promise((resolve) => {
-    let timer = setTimeout(done, quietMs, true);
-    const cap = setTimeout(done, capMs, false);
-    const busy = () => {
-      clearTimeout(timer);
-      timer = setTimeout(done, quietMs, true);
-    };
-    const observer = new MutationObserver(busy);
-    observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
-    // A page on screen scrolls by a key smoothly, a frame at a time: it is
-    // quiet once it stops, not while the scroll is still on its way.
-    addEventListener("scroll", busy, true);
-    function done(quiet) { observer.disconnect(); removeEventListener("scroll", busy, true); clearTimeout(timer); clearTimeout(cap); resolve(quiet); }
-  });
+/** Installs a quiet watcher in Browser's isolated world: tracks the latest
+ * DOM mutation or scroll timestamp with no in-page setTimeout, so background
+ * tabs are never throttled to 1,000 ms and no CDP evaluate sits open across waits. */
+export const WATCH_QUIET = `function () {
+  const key = Symbol.for("browser.quiet");
+  const prev = window[key];
+  if (prev) prev.stop();
+  let last = performance.now();
+  let active = false;
+  const busy = () => {
+    last = performance.now();
+    active = true;
+  };
+  const observer = new MutationObserver(busy);
+  observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  // A page on screen scrolls by a key smoothly, a frame at a time: it is
+  // quiet once it stops, not while the scroll is still on its way.
+  addEventListener("scroll", busy, true);
+  const entry = {
+    read(needMs, activeNeedMs) {
+      const idle = performance.now() - last;
+      const target = active ? activeNeedMs : needMs;
+      if (needMs < 0 || idle >= target) {
+        entry.stop();
+        return { done: needMs >= 0, idle, active };
+      }
+      return { done: false, idle, active };
+    },
+    stop() {
+      observer.disconnect();
+      removeEventListener("scroll", busy, true);
+      if (window[key] === entry) delete window[key];
+    },
+  };
+  window[key] = entry;
+}`;
+
+/** Reads the quiet watcher installed by WATCH_QUIET; disconnects it once
+ * `idle >= (active ? activeNeedMs : needMs)`, or unconditionally when `needMs < 0`. */
+export const POLL_QUIET = `function (needMs, activeNeedMs) {
+  const entry = window[Symbol.for("browser.quiet")];
+  const target = activeNeedMs ?? needMs;
+  return entry ? entry.read(needMs, target) : { done: needMs >= 0, idle: Math.max(0, needMs), active: false };
 }`;
 
 /** What a development build says draws the point (x, y) of the page's view:

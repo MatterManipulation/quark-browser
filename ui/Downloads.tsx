@@ -56,7 +56,6 @@ export function Downloads({
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const anchor = useRef<HTMLDivElement>(null);
-  const now = useNow();
   const going = downloads.filter((each) => each.state === "going");
   const progress = going.reduce(
     (sum, each) => ({
@@ -121,121 +120,162 @@ export function Downloads({
       </Tooltip>
       {open && (
         <Hung anchor={anchor} span="end">
-          <div
-            ref={panel}
-            className="browser-popover browser-downloads"
-            role="dialog"
-            aria-label="Downloads"
-            // A press on a part of it that takes no focus of its own keeps the focus in it.
-            tabIndex={-1}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                setOpen(false);
-                button.current?.focus();
-              }
+          <DownloadsPopover
+            panel={panel}
+            downloads={downloads}
+            kept={kept}
+            here={here}
+            client={client}
+            onClose={() => {
+              setOpen(false);
+              button.current?.focus();
             }}
-          >
-            <ul>
-              {downloads.map((each) => {
-                const site = siteOf(each.url);
-                return (
-                  <li
-                    key={each.id}
-                    className={`browser-download ${each.state}`}
-                    aria-current={each.id === kept?.id ? true : undefined}
-                  >
-                    <Icon name={each.risky ? "warn" : "download"} size={16} />
-                    <div className="browser-download-text">
-                      <span className="browser-download-name" title={downloadName(each)}>
-                        {downloadName(each)}
-                      </span>
-                      <span className="browser-download-line">
-                        {downloadLine(each)}
-                        {site ? ` · ${siteName(site)}` : ""}
-                        {each.state !== "going" ? ` · ${relativeTime(each.at, now)}` : ""}
-                      </span>
-                      {(each.by.kind === "agent" || each.risky) && (
-                        <span className="browser-download-tags">
-                          {each.by.kind === "agent" && (
-                            <span className="browser-tag">{each.by.agent.name}'s</span>
-                          )}
-                          {each.risky && (
-                            <span className="browser-tag warn">
-                              {flagOf(each.name) === "archive" ? "Archive" : "Program"}
-                            </span>
-                          )}
-                        </span>
-                      )}
-                      {each.state === "going" && each.total ? (
-                        <progress
-                          className="browser-download-progress"
-                          max={each.total}
-                          value={each.received}
-                          aria-label={`${each.name} progress`}
-                        />
-                      ) : null}
-                    </div>
-                    {here && each.path && each.state === "done" && (
-                      <Tooltip label="Show in folder">
-                        <Button
-                          type="button"
-                          aria-label={`Show ${each.name} in its folder`}
-                          onClick={() =>
-                            void client.showInFolder(each.path as string).catch(onFailed)
-                          }
-                          icon={<Icon name="folder" size={15} />}
-                        />
-                      </Tooltip>
-                    )}
-                    {each.state === "choose" &&
-                      (here ? (
-                        <button
-                          type="button"
-                          className="browser-text-button"
-                          onClick={() =>
-                            void client
-                              .pickSaveFile({
-                                title: `Save ${each.name}`,
-                                suggestedName: each.name,
-                              })
-                              .then((path) => path && onSave(each.id, path), onFailed)
-                          }
-                        >
-                          Save…
-                        </button>
-                      ) : (
-                        <span className="browser-download-elsewhere">
-                          Choose where it goes in Matter on its computer.
-                        </span>
-                      ))}
-                    {(each.state === "going" || each.state === "choose") && (
-                      <Tooltip label="Stop">
-                        <Button
-                          type="button"
-                          aria-label={`Stop downloading ${each.name}`}
-                          onClick={() => onCancel(each.id)}
-                          icon={<Icon name="stop" size={12} />}
-                        />
-                      </Tooltip>
-                    )}
-                    {each.state !== "going" && each.state !== "held" && each.state !== "choose" && (
-                      <Tooltip label="Remove from list">
-                        <Button
-                          type="button"
-                          aria-label={`Take ${each.name} off the list`}
-                          onClick={() => onRemove(each.id)}
-                          icon={<Icon name="close" size={12} />}
-                        />
-                      </Tooltip>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </div>
+            onRemove={onRemove}
+            onCancel={onCancel}
+            onSave={onSave}
+            onFailed={onFailed}
+          />
         </Hung>
       )}
+    </div>
+  );
+}
+
+/** Mounted only while the popover is open so `useNow()` doesn't tick while closed. */
+function DownloadsPopover({
+  panel,
+  downloads,
+  kept,
+  here,
+  client,
+  onClose,
+  onRemove,
+  onCancel,
+  onSave,
+  onFailed,
+}: {
+  panel: React.RefObject<HTMLDivElement | null>;
+  downloads: readonly Download[];
+  kept?: { readonly id: string; readonly n: number } | undefined;
+  here: boolean;
+  client: Pick<QuarkClient, "showInFolder" | "pickSaveFile">;
+  onClose(): void;
+  onRemove(id: string): void;
+  onCancel(id: string): void;
+  onSave(id: string, path: string): void;
+  onFailed(error: unknown): void;
+}) {
+  const now = useNow();
+  return (
+    <div
+      ref={panel}
+      className="browser-popover browser-downloads"
+      role="dialog"
+      aria-label="Downloads"
+      // A press on a part of it that takes no focus of its own keeps the focus in it.
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          onClose();
+        }
+      }}
+    >
+      <ul>
+        {downloads.map((each) => {
+          const site = siteOf(each.url);
+          return (
+            <li
+              key={each.id}
+              className={`browser-download ${each.state}`}
+              aria-current={each.id === kept?.id ? true : undefined}
+            >
+              <Icon name={each.risky ? "warn" : "download"} size={16} />
+              <div className="browser-download-text">
+                <span className="browser-download-name" title={downloadName(each)}>
+                  {downloadName(each)}
+                </span>
+                <span className="browser-download-line">
+                  {downloadLine(each)}
+                  {site ? ` · ${siteName(site)}` : ""}
+                  {each.state !== "going" ? ` · ${relativeTime(each.at, now)}` : ""}
+                </span>
+                {(each.by.kind === "agent" || each.risky) && (
+                  <span className="browser-download-tags">
+                    {each.by.kind === "agent" && (
+                      <span className="browser-tag">{each.by.agent.name}'s</span>
+                    )}
+                    {each.risky && (
+                      <span className="browser-tag warn">
+                        {flagOf(each.name) === "archive" ? "Archive" : "Program"}
+                      </span>
+                    )}
+                  </span>
+                )}
+                {each.state === "going" && each.total ? (
+                  <progress
+                    className="browser-download-progress"
+                    max={each.total}
+                    value={each.received}
+                    aria-label={`${each.name} progress`}
+                  />
+                ) : null}
+              </div>
+              {here && each.path && each.state === "done" && (
+                <Tooltip label="Show in folder">
+                  <Button
+                    type="button"
+                    aria-label={`Show ${each.name} in its folder`}
+                    onClick={() => void client.showInFolder(each.path as string).catch(onFailed)}
+                    icon={<Icon name="folder" size={15} />}
+                  />
+                </Tooltip>
+              )}
+              {each.state === "choose" &&
+                (here ? (
+                  <button
+                    type="button"
+                    className="browser-text-button"
+                    onClick={() =>
+                      void client
+                        .pickSaveFile({
+                          title: `Save ${each.name}`,
+                          suggestedName: each.name,
+                        })
+                        .then((path) => path && onSave(each.id, path), onFailed)
+                    }
+                  >
+                    Save…
+                  </button>
+                ) : (
+                  <span className="browser-download-elsewhere">
+                    Choose where it goes in Matter on its computer.
+                  </span>
+                ))}
+              {(each.state === "going" || each.state === "choose") && (
+                <Tooltip label="Stop">
+                  <Button
+                    type="button"
+                    aria-label={`Stop downloading ${each.name}`}
+                    onClick={() => onCancel(each.id)}
+                    icon={<Icon name="stop" size={12} />}
+                  />
+                </Tooltip>
+              )}
+              {each.state !== "going" && each.state !== "held" && each.state !== "choose" && (
+                <Tooltip label="Remove from list">
+                  <Button
+                    type="button"
+                    aria-label={`Take ${each.name} off the list`}
+                    onClick={() => onRemove(each.id)}
+                    icon={<Icon name="close" size={12} />}
+                  />
+                </Tooltip>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

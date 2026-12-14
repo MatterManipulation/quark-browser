@@ -16,9 +16,18 @@ import {
   PROMPT_RETURNS_NULL,
 } from "./guards.js";
 import { chromeIdentity, IDENTITY, type PageIdentity } from "./identity.js";
-import { commandFailed, evaluate, frames, type Link, viewport } from "./link.js";
+import { commandFailed, evaluate, frames, type Link, type LinkFailure, viewport } from "./link.js";
 
 const textOf = (value: unknown) => (typeof value === "string" ? value : "");
+
+/** Combined document-init guard scripts: one compilation per document and iframe,
+ * with each guard isolated so one throwing never aborts the rest. */
+const GUARDS = [CHROME_GLOBALS, PASSKEY_GUARD, FULLSCREEN, PROMPT_RETURNS_NULL]
+  .map((script) => `try { ${script} } catch {}`)
+  .join("\n");
+
+/** Chrome user agent and client hints cached once per run (constant for Chromium's process). */
+export type ChromeIdentity = NonNullable<ReturnType<typeof chromeIdentity>>;
 
 /**
  * The page's DevTools domains, enabled once for each guest, and every change
@@ -37,32 +46,58 @@ const textOf = (value: unknown) => (typeof value === "string" ? value : "");
  *   full screen fills its tab, not Matter's whole page.
  * - PROMPT_RETURNS_NULL: `window.prompt` answers null, as a cancelled one
  *   does, where Electron throws; Browser hears it was asked.
+ *
+ * When `known` is given, its cached identity is applied in the same batch;
+ * otherwise `IDENTITY` is read in that batch and returned for caching.
  */
-export const enable = Effect.fn(function* (link: Link) {
+export const enable = Effect.fn(function* (
+  link: Link,
+  known?: ChromeIdentity,
+  extra: readonly Effect.Effect<unknown, LinkFailure>[] = [],
+) {
+  const mirror = yield* link.mirror;
+  const needsWhite = !mirror.white;
+  const needsGuards = !mirror.guards;
+  let read: PageIdentity | undefined;
   yield* Effect.all(
     [
       link.send("Page.enable"),
       link.send("Runtime.enable"),
       link.send("Network.enable"),
       link.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
+      needsWhite
+        ? link
+            .send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+              source: PAGE_WHITE,
+            })
+            .pipe(
+              Effect.tap(({ identifier }) =>
+                link.remember((each) => ({ ...each, white: { id: identifier } })),
+              ),
+            )
+        : Effect.void,
+      needsGuards
+        ? link
+            .send("Page.addScriptToEvaluateOnNewDocument", { source: GUARDS })
+            .pipe(Effect.tap(() => link.remember((each) => ({ ...each, guards: true as const }))))
+        : Effect.void,
+      known
+        ? link.send("Emulation.setUserAgentOverride", known)
+        : evaluate<PageIdentity>(link, IDENTITY, { awaitPromise: true }).pipe(
+            Effect.tap((value) =>
+              Effect.sync(() => {
+                read = value;
+              }),
+            ),
+          ),
+      ...extra,
     ],
-    { concurrency: 4, discard: true },
+    { concurrency: 10, discard: true },
   );
-  const read = yield* evaluate<PageIdentity>(link, IDENTITY, { awaitPromise: true });
+  if (known) return known;
   const identity = read ? chromeIdentity(read) : undefined;
   if (identity) yield* link.send("Emulation.setUserAgentOverride", identity);
-  for (const source of [CHROME_GLOBALS, PASSKEY_GUARD, FULLSCREEN, PROMPT_RETURNS_NULL])
-    yield* link.send("Page.addScriptToEvaluateOnNewDocument", { source });
-});
-
-/** Paints a plain page white in the guest's documents to come (`PAGE_WHITE`), once. */
-export const pageWhite = Effect.fn(function* (link: Link) {
-  if ((yield* link.mirror).white) return;
-  const { identifier } = yield* link.send<{ identifier: string }>(
-    "Page.addScriptToEvaluateOnNewDocument",
-    { source: PAGE_WHITE },
-  );
-  yield* link.remember((mirror) => ({ ...mirror, white: { id: identifier } }));
+  return identity;
 });
 
 /** One frame's tree and the iframe element that holds it, when its document
@@ -83,33 +118,50 @@ const frameTree = (link: Link, frameId: string) =>
  * process grafted under the iframe that holds it; a frame in a process of
  * its own (another site's) can't be read from here, and stays a bare frame. */
 const tree = Effect.fn(function* (link: Link) {
-  const [{ nodes }, { inside }] = yield* Effect.all(
+  const [{ nodes }, frameList] = yield* Effect.all(
     [link.send<{ nodes: AxNode[] }>("Accessibility.getFullAXTree"), frames(link)],
     { concurrency: 2 },
   );
   const all = [...nodes];
-  for (const frame of inside.slice(0, FRAMES_READ)) {
-    const grafted = yield* frameTree(link, frame.id);
-    const holder = all.find(
-      (node) => node.backendDOMNodeId === grafted?.owner && textOf(node.role?.value) === "Iframe",
-    );
-    const root = grafted?.nodes.find((node) => !node.parentId);
-    if (!grafted || !holder || !root) continue;
+  const targets = frameList.inside.slice(0, FRAMES_READ);
+  if (!targets.length) return { nodes: all, frames: frameList };
+  const graftedAll = yield* Effect.forEach(targets, (frame) => frameTree(link, frame.id), {
+    concurrency: 6,
+  });
+  const iframes = new Map<number, number>();
+  for (let i = 0; i < all.length; i += 1) {
+    const node = all[i];
+    if (node?.backendDOMNodeId !== undefined && textOf(node.role?.value) === "Iframe")
+      iframes.set(node.backendDOMNodeId, i);
+  }
+  for (let t = 0; t < targets.length; t += 1) {
+    const frame = targets[t];
+    const grafted = graftedAll[t];
+    if (!frame || !grafted) continue;
+    const holderAt = iframes.get(grafted.owner);
+    const holder = holderAt === undefined ? undefined : all[holderAt];
+    const root = grafted.nodes.find((node) => !node.parentId);
+    if (holderAt === undefined || !holder || !root) continue;
     // Its ids are its frame's own: kept apart from every other frame's.
     const id = (nodeId: string) => `${frame.id}:${nodeId}`;
-    for (const node of grafted.nodes)
-      all.push({
+    for (const node of grafted.nodes) {
+      const idx = all.length;
+      const mapped: AxNode = {
         ...node,
         nodeId: id(node.nodeId),
         ...(node.parentId ? { parentId: id(node.parentId) } : { parentId: holder.nodeId }),
         ...(node.childIds ? { childIds: node.childIds.map(id) } : {}),
-      });
-    all[all.indexOf(holder)] = {
+      };
+      all.push(mapped);
+      if (mapped.backendDOMNodeId !== undefined && textOf(mapped.role?.value) === "Iframe")
+        iframes.set(mapped.backendDOMNodeId, idx);
+    }
+    all[holderAt] = {
       ...holder,
       childIds: [...(holder.childIds ?? []), id(root.nodeId)],
     };
   }
-  return all;
+  return { nodes: all, frames: frameList };
 });
 
 export interface OutlineOptions {
@@ -120,14 +172,14 @@ export interface OutlineOptions {
   boxes?: boolean;
 }
 
-/** The page's outline, as `options` asks, with its viewport: each node's
- * place comes from one layout read, so what is out of view is said. */
+/** The page's outline, as `options` asks, with its viewport and frames: each
+ * node's place comes from one layout read, so what is out of view is said. */
 export const outline = Effect.fn(function* (link: Link, options: OutlineOptions) {
   if (!(yield* link.mirror).accessibility) {
     yield* link.send("Accessibility.enable");
     yield* link.remember((mirror) => ({ ...mirror, accessibility: true }));
   }
-  const [nodes, snapshot, view] = yield* Effect.all(
+  const [{ nodes, frames: frameList }, snapshot, view] = yield* Effect.all(
     [
       tree(link),
       link.send<DomSnapshot>("DOMSnapshot.captureSnapshot", { computedStyles: SNAPSHOT_STYLES }),
@@ -151,6 +203,7 @@ export const outline = Effect.fn(function* (link: Link, options: OutlineOptions)
   });
   return {
     ...read,
+    frames: frameList,
     viewport: {
       width: view.clientWidth,
       height: view.clientHeight,
@@ -160,19 +213,29 @@ export const outline = Effect.fn(function* (link: Link, options: OutlineOptions)
   };
 });
 
+/** The frames of other sites in a frame tree, which a snapshot doesn't read. */
+export function otherFramesFrom(
+  frameList: {
+    readonly main: { readonly url: string };
+    readonly inside: readonly { readonly url: string }[];
+  },
+  siteOf: (url: string) => string | undefined,
+) {
+  const top = siteOf(frameList.main.url);
+  const sites = new Set<string>();
+  for (const frame of frameList.inside) {
+    const site = siteOf(frame.url);
+    if (site && site !== top) sites.add(site);
+  }
+  return [...sites].map((site) => ({ site }));
+}
+
 /** The frames of other sites in the page, which a snapshot doesn't read. */
 export const otherFrames = Effect.fn(function* (
   link: Link,
   siteOf: (url: string) => string | undefined,
 ) {
-  const { main, inside } = yield* frames(link);
-  const top = siteOf(main.url);
-  const sites = new Set<string>();
-  for (const frame of inside) {
-    const site = siteOf(frame.url);
-    if (site && site !== top) sites.add(site);
-  }
-  return [...sites].map((site) => ({ site }));
+  return otherFramesFrom(yield* frames(link), siteOf);
 });
 
 /** What an element is, as a person reads it: its role and name. One
@@ -207,13 +270,16 @@ const ICON = `(() => { const link = document.querySelector('link[rel~="icon"]');
 /** What the page says of itself now: where it is in its history, its title
  * there, and its icon's address when it names one on the web. */
 export const whereabouts = Effect.fn(function* (link: Link) {
-  const { currentIndex, entries } = yield* link.send<{
+  const history = link.send<{
     currentIndex: number;
     entries: { url: string; title: string }[];
   }>("Page.getNavigationHistory");
-  const icon = yield* evaluate<unknown>(link, ICON).pipe(
+  const iconRead: Effect.Effect<unknown, LinkFailure> = evaluate<unknown>(link, ICON).pipe(
     Effect.catchIf(commandFailed, () => Effect.succeed(undefined)),
   );
+  const [{ currentIndex, entries }, icon] = yield* Effect.all([history, iconRead], {
+    concurrency: 2,
+  });
   return {
     here: entries[currentIndex],
     canGoBack: currentIndex > 0,

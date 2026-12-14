@@ -3,7 +3,7 @@
 // the person's answers say), where a page may go by itself, what a page may
 // use, whose a download is, and the one way anything reaches a page
 // (`enter.ts`). The rest of Browser reaches pages through this service alone.
-import type { CallAgentChange, WebHandle, WebProfile } from "@matter/sdk";
+import type { CallAgentChange, WebDirectives, WebHandle, WebProfile } from "@matter/sdk";
 import { Agents as MatterAgents, Person, Quark } from "@matter/sdk/backend";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { PageCore } from "../core.js";
 import { emptyMirror } from "../devtools/mirror.js";
+import type { ChromeIdentity } from "../devtools/reads.js";
 import { AgentGone } from "../failures.js";
 import { Grants } from "../grants.js";
 import type { GrantKind } from "../model.js";
@@ -50,6 +51,7 @@ const makeSurface = (handle: WebHandle, record: PageRecord) =>
       handle,
       profile: record.profile,
       record: yield* SubscriptionRef.make(record),
+      mirror: yield* Ref.make(emptyMirror),
       scope: yield* Effect.scope,
       reads: yield* FiberSet.make(),
       changes: yield* FiberSet.make(),
@@ -58,6 +60,7 @@ const makeSurface = (handle: WebHandle, record: PageRecord) =>
       cards: yield* FiberMap.make<string>(),
       happened: yield* Effect.acquireRelease(PubSub.sliding<Happening>(64), PubSub.shutdown),
       applying: yield* Semaphore.make(1),
+      configured: yield* Ref.make<WebDirectives | undefined>(undefined),
       sizing: yield* Semaphore.make(1),
       scaling: yield* Semaphore.make(1),
     } satisfies Surface;
@@ -135,7 +138,8 @@ const newRecord = Effect.fn(function* (inner: Inner, spec: NewPage, handle: WebH
     handle,
     profile: spec.profile,
     facts: { url: "", title: "", loading: !!spec.url, canGoBack: false, canGoForward: false },
-    mirror: emptyMirror,
+    passkey: false,
+    fullscreen: false,
     setup: { state: "none" },
     driver: spec.taken
       ? spec.taken
@@ -244,6 +248,7 @@ const make = Effect.gen(function* () {
     theme: yield* Ref.make<{ readonly backdrop?: string }>({}),
     downloads: yield* Ref.make<DownloadsBy>(new Map()),
     notNow: yield* Ref.make<ReadonlySet<string>>(new Set()),
+    identity: yield* Ref.make<ChromeIdentity | undefined>(undefined),
   };
 
   yield* Stream.runForEach(inner.core.events, (event) => heard(inner, event)).pipe(

@@ -21,7 +21,6 @@ export function AgentBar({
   onResume(): void;
 }) {
   const [open, setOpen] = useState(false);
-  const now = useNow();
   const line = drivingLine(tab, view?.agents ? view.on : undefined);
   const beside = view && (
     <ViewLines tab={tab} view={view} bar={line !== undefined} onTakeOver={onTakeOver} />
@@ -57,21 +56,7 @@ export function AgentBar({
           </button>
         )}
       </div>
-      {open && (
-        <ol className="browser-agentbar-log">
-          {tab.log
-            .slice(0, -1)
-            .reverse()
-            .map((entry) => (
-              <li key={`${entry.at}-${entry.text}`}>
-                <span>{entry.text}</span>
-                <time dateTime={new Date(entry.at).toISOString()}>
-                  {relativeTime(entry.at, now)}
-                </time>
-              </li>
-            ))}
-        </ol>
-      )}
+      {open && <AgentLog log={tab.log} />}
     </section>
   );
   return (
@@ -79,6 +64,24 @@ export function AgentBar({
       {bar}
       {beside}
     </>
+  );
+}
+
+/** Mounted only while the log is expanded so `useNow()` doesn't tick while collapsed. */
+function AgentLog({ log }: { log: TabView["log"] }) {
+  const now = useNow();
+  return (
+    <ol className="browser-agentbar-log">
+      {log
+        .slice(0, -1)
+        .reverse()
+        .map((entry) => (
+          <li key={`${entry.at}-${entry.text}`}>
+            <span>{entry.text}</span>
+            <time dateTime={new Date(entry.at).toISOString()}>{relativeTime(entry.at, now)}</time>
+          </li>
+        ))}
+    </ol>
   );
 }
 

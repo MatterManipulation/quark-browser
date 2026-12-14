@@ -7,6 +7,7 @@ import {
   BadValue,
   CantTypeHere,
   EditRefused,
+  FilePicker,
   FocusMoved,
   LandedElsewhere,
   NoOption,
@@ -14,6 +15,7 @@ import {
   NoVideo,
   PointOutside,
   TargetCovered,
+  TargetDisabled,
   TargetHidden,
   Unreachable,
 } from "../failures.js";
@@ -21,9 +23,7 @@ import type { EditAction } from "../model.js";
 import type { Box } from "../outline.js";
 import type { Point, WebAction, WebWait } from "../pages/model.js";
 import {
-  CONTAINS,
   COVERING,
-  DISABLED,
   EDIT,
   EDIT_WORDS,
   EDITING,
@@ -31,14 +31,14 @@ import {
   HELD_BACK,
   LANDED,
   LANDED_ON,
-  NOTE_LANDING,
-  PICKS_FILE,
   PICTURE_IN_PICTURE,
-  QUIET,
+  POLL_QUIET,
+  PREPARE_ACT,
   SELECT_VALUES,
   SELECT_WORD,
   VALUE_FORMS,
   WAIT_FOR,
+  WATCH_QUIET,
 } from "./functions.js";
 import { FULLSCREEN_EXIT, PASSKEY_STOP } from "./guards.js";
 import {
@@ -54,18 +54,20 @@ import {
   call,
   commandFailed,
   DialogOpened,
-  documentOf,
   evaluate,
+  isolated,
   type Link,
+  type LinkFailure,
   objectOf,
+  type Viewport,
   viewport,
 } from "./link.js";
 import { describe } from "./reads.js";
 
 /** The element the page draws at a point of its view, as DevTools' hit
  * test finds it in its document (`src/drawn.ts`). */
-const nodeAt = Effect.fn(function* (link: Link, point: Point) {
-  const at = inDocument(point, yield* viewport(link));
+const nodeAt = Effect.fn(function* (link: Link, point: Point, view: Viewport) {
+  const at = inDocument(point, view);
   const { backendNodeId } = yield* link
     .send<{ backendNodeId: number }>("DOM.getNodeForLocation", {
       x: Math.round(at.x),
@@ -90,19 +92,85 @@ const coveredBy = Effect.fn(function* (link: Link, hit: number, over: string) {
   return said?.words ? `"${said.words}"${said.within ? `, in ${said.within}` : ""}` : said?.tag;
 });
 
+/** What an action needs checked on its target element before input goes. */
+export interface ActChecks {
+  readonly disabled?: boolean;
+  readonly picksFile?: boolean;
+  readonly judging?: "press" | "move";
+}
+
+const resolveOptional = (
+  link: Link,
+  node: number,
+): Effect.Effect<string | undefined, LinkFailure> =>
+  objectOf(link, node).pipe(Effect.catchIf(commandFailed, () => Effect.succeed(undefined)));
+
+const quadsOf = (link: Link, node: number): Effect.Effect<{ quads: number[][] }, LinkFailure> =>
+  link
+    .send<{ quads: number[][] }>("DOM.getContentQuads", { backendNodeId: node })
+    .pipe(Effect.catchIf(commandFailed, () => Effect.succeed({ quads: [] as number[][] })));
+
+const waitExpression = (until: WebWait, ms: number) =>
+  `(${WAIT_FOR})(${JSON.stringify(until.text ?? null)}, ${JSON.stringify(until.gone ?? null)}, ${ms})`;
+
+const checkTarget = Effect.fn(function* (
+  link: Link,
+  target: string,
+  hit: number | undefined,
+  over: string | undefined,
+  checks: ActChecks,
+) {
+  const verdict = yield* call<string>(link, target, PREPARE_ACT, [
+    over ? { objectId: over } : null,
+    checks.disabled === true,
+    checks.picksFile === true,
+    checks.judging ?? null,
+  ]);
+  if (verdict === "covered" && hit !== undefined && over) {
+    const by = yield* coveredBy(link, hit, over);
+    return yield* new TargetCovered(by ? { by } : {});
+  }
+  if (verdict === "disabled") return yield* new TargetDisabled();
+  if (verdict === "file-picker") return yield* new FilePicker();
+  return verdict === "ok" && checks.judging !== undefined;
+});
+
+/** Checks an element that needs no pointer aim (a key aimed at a node),
+ * returning its resolved object for the step that follows. */
+export const prepare = Effect.fn(function* (link: Link, node: number, checks: ActChecks) {
+  const target = yield* objectOf(link, node);
+  if (checks.disabled || checks.picksFile || checks.judging)
+    yield* checkTarget(link, target, undefined, undefined, checks);
+  return target;
+});
+
 /**
  * The point an action on `node` aims at, checked right before it goes: the
- * element brought into view, its box and middle in the viewport, and that
- * middle hitting it or something inside it, not something over it.
+ * element brought into view, its box and middle in the viewport, that middle
+ * hitting it or something inside it (not something over it), and any
+ * pre-action checks (`checks`) and landing watch in one turn of the page.
  */
-export const aim = Effect.fn(function* (link: Link, node: number) {
+export const aim = Effect.fn(function* (
+  link: Link,
+  node: number,
+  checks: ActChecks = {},
+  withDescription = false,
+  readViewport: Effect.Effect<Viewport, LinkFailure> = viewport(link),
+) {
   // One Chromium can't scroll to or measure is found hidden below.
   yield* link
     .send("DOM.scrollIntoViewIfNeeded", { backendNodeId: node })
     .pipe(Effect.catchIf(commandFailed, () => Effect.void));
-  const { quads } = yield* link
-    .send<{ quads: number[][] }>("DOM.getContentQuads", { backendNodeId: node })
-    .pipe(Effect.catchIf(commandFailed, () => Effect.succeed({ quads: [] as number[][] })));
+  const needTarget = Boolean(checks.disabled || checks.picksFile || checks.judging);
+  const [{ quads }, view, resolved, described] = yield* Effect.all(
+    [
+      quadsOf(link, node),
+      readViewport,
+      needTarget ? resolveOptional(link, node) : Effect.succeed(undefined),
+      withDescription ? describe(link, node) : Effect.succeed(undefined),
+    ],
+    { concurrency: 4 },
+  );
   const quad = quads.find((each) => each.length === 8);
   if (!quad) return yield* new TargetHidden();
   const xs = [quad[0], quad[2], quad[4], quad[6]] as number[];
@@ -114,7 +182,6 @@ export const aim = Effect.fn(function* (link: Link, node: number) {
     height: Math.max(...ys) - Math.min(...ys),
   };
   const point = middleOf(box);
-  const view = yield* viewport(link);
   if (
     box.width < 1 ||
     box.height < 1 ||
@@ -124,42 +191,60 @@ export const aim = Effect.fn(function* (link: Link, node: number) {
     point.y > view.clientHeight
   )
     return yield* new TargetHidden();
-  const hit = yield* nodeAt(link, point);
-  if (hit !== node) {
-    const [target, over] = yield* Effect.all([objectOf(link, node), objectOf(link, hit)], {
-      concurrency: 2,
-    });
-    // The element drawn there is the target when either holds the other: a
-    // part of it (a link's words), or the field a part of which is the
-    // target (a date's day box, inside its field).
-    const same =
-      (yield* call<boolean>(link, target, CONTAINS, [{ objectId: over }])) ||
-      (yield* call<boolean>(link, over, CONTAINS, [{ objectId: target }]));
-    if (!same) {
-      const by = yield* coveredBy(link, hit, over);
-      return yield* new TargetCovered(by ? { by } : {});
+  const hit = yield* nodeAt(link, point, view);
+  let target = resolved;
+  let noted = false;
+  if (hit !== node || needTarget) {
+    let over: string | undefined;
+    if (hit !== node && !target) {
+      // Ensure the isolated world exists once before resolving both nodes concurrently.
+      yield* isolated(link);
+      [target, over] = yield* Effect.all([objectOf(link, node), objectOf(link, hit)], {
+        concurrency: 2,
+      });
+    } else {
+      target = target ?? (yield* objectOf(link, node));
+      over = hit !== node ? yield* objectOf(link, hit) : undefined;
     }
+    noted = yield* checkTarget(link, target, hit, over, checks);
   }
-  return { ...point, box, hit };
+  return {
+    ...point,
+    box,
+    hit,
+    view,
+    ...(target ? { target } : {}),
+    ...(noted ? { noted } : {}),
+    ...(described ? { described } : {}),
+  };
 });
 
 /** A point given as such, checked to be in the viewport. */
-export const within = Effect.fn(function* (link: Link, point: Point) {
-  const view = yield* viewport(link);
+export const within = Effect.fn(function* (
+  link: Link,
+  point: Point,
+  readViewport: Effect.Effect<Viewport, LinkFailure> = viewport(link),
+) {
+  const view = yield* readViewport;
   if (point.x > view.clientWidth || point.y > view.clientHeight)
     return yield* new PointOutside({
       width: Math.round(view.clientWidth),
       height: Math.round(view.clientHeight),
     });
-  return point;
+  return { ...point, view };
 });
 
 /** The field that held a form back from a submit by clicking `node`, or by
  * Enter in it (`byEnter`), and what the browser said of it; else nothing. */
-export const heldBack = Effect.fn(function* (link: Link, node: number, byEnter: boolean) {
+export const heldBack = Effect.fn(function* (
+  link: Link,
+  node: number,
+  byEnter: boolean,
+  resolved?: string,
+) {
   const found = yield* call<{ field: string; message: string } | null>(
     link,
-    yield* objectOf(link, node),
+    resolved ?? (yield* objectOf(link, node)),
     HELD_BACK,
     [byEnter],
   );
@@ -168,38 +253,42 @@ export const heldBack = Effect.fn(function* (link: Link, node: number, byEnter: 
     : undefined;
 });
 
-/** Whether a click on the element opens the system's file picker. */
-export const picksFile = Effect.fn(function* (link: Link, node: number) {
-  return yield* call<boolean>(link, yield* objectOf(link, node), PICKS_FILE);
-});
+export interface QuietSample {
+  readonly done: boolean;
+  readonly idle: number;
+  readonly active: boolean;
+}
 
-/** Whether the page disabled the element, so input would do nothing. */
-export const disabled = Effect.fn(function* (link: Link, node: number) {
-  return yield* call<boolean>(link, yield* objectOf(link, node), DISABLED);
-});
+/** Starts watching DOM mutations and scroll in Browser's isolated world. */
+export const watchQuiet = (link: Link) =>
+  isolated(link).pipe(
+    Effect.flatMap((contextId) => evaluate(link, `(${WATCH_QUIET})()`, { contextId })),
+    Effect.asVoid,
+  );
 
-/** Whether the page's DOM had no change for `quietMs` before `capMs` passed.
- * Watched in the page, not polled; a page that went meanwhile wasn't quiet. */
-export const quiet = (link: Link, quietMs: number, capMs: number) =>
-  Effect.gen(function* () {
-    const document = yield* documentOf(link);
-    if (!document) return false;
-    return yield* call<boolean>(link, document, QUIET, [quietMs, capMs], { awaitPromise: true });
-  }).pipe(Effect.catchIf(commandFailed, () => Effect.succeed(false)));
+/** Polls the quiet watcher installed by `watchQuiet`; disconnects it once
+ * `idle >= (active ? activeNeedMs : needMs)` (or unconditionally when `needMs < 0`). */
+export const pollQuiet = (link: Link, needMs: number, activeNeedMs = needMs) =>
+  isolated(link).pipe(
+    Effect.flatMap((contextId) =>
+      evaluate<QuietSample>(link, `(${POLL_QUIET})(${needMs}, ${activeNeedMs})`, { contextId }),
+    ),
+    Effect.map(
+      (sample): QuietSample =>
+        sample && typeof sample.done === "boolean" && typeof sample.idle === "number"
+          ? { done: sample.done, idle: sample.idle, active: sample.active === true }
+          : { done: needMs >= 0, idle: Math.max(0, needMs), active: false },
+    ),
+  );
 
 /** Waits in the page, without polling, for its text to show or go, up to `ms`. */
 export const waitText = Effect.fn(function* (link: Link, until: WebWait, ms: number) {
-  const document = yield* documentOf(link);
-  if (!document) return false;
-  return yield* call<boolean>(
-    link,
-    document,
-    WAIT_FOR,
-    [until.text ?? null, until.gone ?? null, ms],
-    {
-      awaitPromise: true,
-    },
-  );
+  const contextId = yield* isolated(link);
+  const done = yield* evaluate<boolean>(link, waitExpression(until, ms), {
+    contextId,
+    awaitPromise: true,
+  });
+  return done === true;
 });
 
 /** One input event, answered once the page took it, or refused as a dialog
@@ -252,36 +341,19 @@ const missedPress = Effect.fn(function* (link: Link, target: string) {
 });
 
 /**
- * Mouse input aimed at `node` where its hit test named `aimed`, then whether
- * each of its presses (a hover's move) reached it, as the page decided when
- * it dispatched each, before its own handlers ran (`NOTE_LANDING`): a press
- * that missed (the page moved its target, or Browser's aim was off) fails
- * with which press and what it reached, which the page may have acted on.
- * A check that can't be made (the page went on to another document at once)
- * claims nothing. A wheel goes to the scroller Chromium kept from the scroll
- * before, whatever is under its point, so a scroll isn't checked.
+ * Mouse input aimed at `node` where `aim` installed the landing watch
+ * (`NOTE_LANDING`), then whether each of its presses (a hover's move)
+ * reached it, as the page decided when it dispatched each, before its own
+ * handlers ran: a press that missed fails with which press and what it
+ * reached, which the page may have acted on. A check that can't be made
+ * (the page went on to another document at once) claims nothing.
  */
-const reaching = <A, E, R>(
-  link: Link,
-  aimed: Aimed,
-  judging: "press" | "move",
-  mouseInput: Effect.Effect<A, E, R>,
-) => {
-  const { node } = aimed;
-  const { hit } = aimed.at;
-  return node === undefined || hit === undefined
+const reaching = <A, E, R>(link: Link, aimed: Aimed, mouseInput: Effect.Effect<A, E, R>) => {
+  const target = aimed.target;
+  return !aimed.noted || !target
     ? mouseInput
     : Effect.gen(function* () {
-        const target = yield* objectOf(link, node);
-        const noted = yield* objectOf(link, hit).pipe(
-          Effect.flatMap((named) =>
-            call(link, target, NOTE_LANDING, [{ objectId: named }, judging]),
-          ),
-          Effect.as(true),
-          Effect.catch(() => Effect.succeed(false)),
-        );
         const done = yield* mouseInput;
-        if (!noted) return done;
         const missed = yield* missedPress(link, target).pipe(
           Effect.catch(() => Effect.succeed(undefined)),
         );
@@ -368,15 +440,10 @@ const type = Effect.fn(function* (
   aimed: Aimed,
 ) {
   const at = aimed.at;
-  yield* reaching(
-    link,
-    aimed,
-    "press",
-    mouse(link, "mouseMoved", at).pipe(Effect.andThen(press(link, at))),
-  );
+  yield* reaching(link, aimed, mouse(link, "mouseMoved", at).pipe(Effect.andThen(press(link, at))));
   const typed = yield* call<string>(
     link,
-    yield* objectOf(link, action.node),
+    aimed.target ?? (yield* objectOf(link, action.node)),
     EDIT,
     [action.text, action.replace === true],
     { userGesture: true },
@@ -389,10 +456,21 @@ const type = Effect.fn(function* (
   if (action.submit) yield* key(link, "Enter", 0);
 });
 
-const select = Effect.fn(function* (link: Link, node: number, values: readonly string[]) {
-  const chose = yield* call<string>(link, yield* objectOf(link, node), SELECT_VALUES, [values], {
-    userGesture: true,
-  });
+const select = Effect.fn(function* (
+  link: Link,
+  node: number,
+  values: readonly string[],
+  resolved?: string,
+) {
+  const chose = yield* call<string>(
+    link,
+    resolved ?? (yield* objectOf(link, node)),
+    SELECT_VALUES,
+    [values],
+    {
+      userGesture: true,
+    },
+  );
   if (chose === "not-select") return yield* new NotSelect();
   if (chose === "none") return yield* new NoOption();
 });
@@ -417,11 +495,15 @@ const drag = Effect.fn(function* (
   yield* mouse(link, "mouseReleased", to, { button: "left", clickCount: 1 });
 });
 
-/** Where each target of an action was aimed, and the element it is on, when
- * it is on one, with the element its hit test named there. */
+/** Where each target of an action was aimed, the viewport read with it, and
+ * the element it is on (with its resolved object and landing watch) when it is on one. */
 export interface Aimed {
   node?: number | undefined;
-  at: Point & { hit?: number };
+  target?: string | undefined;
+  noted?: boolean | undefined;
+  described?: { readonly role: string; readonly name: string } | undefined;
+  view?: Viewport | undefined;
+  at: Point & { box?: Box; hit?: number };
   to?: Point;
 }
 
@@ -441,7 +523,6 @@ export const perform = Effect.fn(function* (
       return yield* reaching(
         link,
         aimed,
-        "press",
         Effect.gen(function* () {
           yield* mouse(link, "mouseMoved", aimed.at, { modifiers });
           for (let click = 1; click <= (action.count ?? 1); click += 1) {
@@ -452,29 +533,28 @@ export const perform = Effect.fn(function* (
       );
     }
     case "hover":
-      return yield* reaching(link, aimed, "move", mouse(link, "mouseMoved", aimed.at));
+      return yield* reaching(link, aimed, mouse(link, "mouseMoved", aimed.at));
     case "type":
       return yield* type(link, action, aimed);
     case "press":
       if (action.node !== undefined) {
-        const took = yield* call<boolean>(link, yield* objectOf(link, action.node), FOCUS);
+        const took = yield* call<boolean>(
+          link,
+          aimed.target ?? (yield* objectOf(link, action.node)),
+          FOCUS,
+        );
         if (!took) return yield* new FocusMoved({ doing: "press" });
       }
       return yield* scrollKey(link, action.key, modifierBits(action.modifiers));
     case "select":
-      return yield* select(link, action.node, action.values);
+      return yield* select(link, action.node, action.values, aimed.target);
     case "scroll":
       return yield* mouse(link, "mouseWheel", aimed.at, {
         deltaX: action.dx ?? 0,
         deltaY: action.dy,
       });
     case "drag":
-      return yield* reaching(
-        link,
-        aimed,
-        "press",
-        drag(link, aimed.at, aimed.to ?? aimed.at, point),
-      );
+      return yield* reaching(link, aimed, drag(link, aimed.at, aimed.to ?? aimed.at, point));
   }
 });
 

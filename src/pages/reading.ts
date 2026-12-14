@@ -8,7 +8,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { exactSite } from "../addresses.js";
 import { commandFailed } from "../devtools/link.js";
 import { since } from "../devtools/mirror.js";
-import { metrics, otherFrames, outline } from "../devtools/reads.js";
+import { metrics, otherFramesFrom, outline } from "../devtools/reads.js";
 import { waitText } from "../devtools/steps.js";
 import { inSurface } from "../drawn.js";
 import { PageChanged, TimedOut } from "../failures.js";
@@ -36,7 +36,7 @@ const now = (surface: Surface) => SubscriptionRef.get(surface.record);
  * y take. Matter's `rect` is in the surface's pixels, where the page's area
  * is drawn (`src/drawn.ts`), with its scale read right before.
  */
-const picture = (inner: Inner, at: At, area?: WebRect, viewportWidth?: number) =>
+const captureRaw = (inner: Inner, at: At, area?: WebRect) =>
   Effect.gen(function* () {
     const { backdrop } = yield* Ref.get(inner.theme);
     const rect = area
@@ -45,7 +45,7 @@ const picture = (inner: Inner, at: At, area?: WebRect, viewportWidth?: number) =
           Effect.map((record) => inSurface(area, drawnOf(record))),
         )
       : undefined;
-    const shot = (yield* at.command({
+    return (yield* at.command({
       kind: "capture",
       ...(rect
         ? {
@@ -59,21 +59,31 @@ const picture = (inner: Inner, at: At, area?: WebRect, viewportWidth?: number) =
         : {}),
       ...(backdrop ? { background: backdrop } : {}),
     })) as WebCapture;
-    const pageWidth = area?.width ?? viewportWidth ?? shot.width;
-    return {
-      png: shot.data,
-      width: shot.width,
-      height: shot.height,
-      scale: Math.round((shot.width / Math.max(1, pageWidth)) * 100) / 100,
-    } satisfies WebPicture;
   });
+
+const picturedOf = (shot: WebCapture, pageWidth: number): WebPicture => ({
+  png: shot.data,
+  width: shot.width,
+  height: shot.height,
+  scale: Math.round((shot.width / Math.max(1, pageWidth)) * 100) / 100,
+});
+
+const picture = (inner: Inner, at: At, area?: WebRect) =>
+  captureRaw(inner, at, area).pipe(
+    Effect.map((shot) => picturedOf(shot, area?.width ?? shot.width)),
+  );
 
 /** The page's outline as `options` asks; while the page's own dialog waits,
  * the dialog is what there is. */
 const read = (at: At, options: WebSnapshotOptions, waiting: boolean) =>
   waiting
     ? metrics(at.link).pipe(
-        Effect.map((viewport) => ({ lines: [], leftOut: { lines: 0, offscreen: 0 }, viewport })),
+        Effect.map((viewport) => ({
+          lines: [],
+          leftOut: { lines: 0, offscreen: 0 },
+          frames: undefined,
+          viewport,
+        })),
       )
     : outline(at.link, {
         maxChars: PAGE_LIMITS.outlineChars,
@@ -92,18 +102,20 @@ export const snapshot = (
 ) =>
   agentReads(inner, handle, actor, (at) =>
     Effect.gen(function* () {
-      const { dialog } = (yield* now(at.surface)).mirror;
-      const page = yield* read(at, options, dialog !== undefined);
-      const [frames, screenshot] = yield* Effect.all(
+      const { dialog } = yield* now(at.surface);
+      const [page, shot] = yield* Effect.all(
         [
-          dialog ? Effect.succeed([]) : otherFrames(at.link, exactSite),
-          options.screenshot
-            ? picture(inner, at, undefined, page.viewport.width)
-            : Effect.succeed(undefined),
+          read(at, options, dialog !== undefined),
+          options.screenshot ? captureRaw(inner, at) : Effect.succeed(undefined),
         ],
         { concurrency: 2 },
       );
-      const { facts, core, mirror } = yield* now(at.surface);
+      const frames = page.frames ? otherFramesFrom(page.frames, exactSite) : [];
+      const screenshot = shot ? picturedOf(shot, page.viewport.width) : undefined;
+      const [{ facts, core }, mirror] = yield* Effect.all([
+        now(at.surface),
+        Ref.get(at.surface.mirror),
+      ]);
       return {
         url: facts.url,
         title: facts.title,
@@ -177,8 +189,8 @@ export const waitFor = (inner: Inner, handle: WebHandle, wait: WebWait, actor: A
 /** The page's console and network after `cursor`, and the cursors to read on from. */
 export const logs = (inner: Inner, handle: WebHandle, actor: AgentActor, cursor: number) =>
   agentReads(inner, handle, actor, ({ surface }) =>
-    now(surface).pipe(
-      Effect.map(({ mirror }) => ({
+    Ref.get(surface.mirror).pipe(
+      Effect.map((mirror) => ({
         console: since(mirror.console, cursor),
         consoleCursor: mirror.console.cursor,
         network: since(mirror.network, cursor),

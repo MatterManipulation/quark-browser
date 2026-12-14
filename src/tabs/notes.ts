@@ -42,15 +42,20 @@ const add = Effect.fn(function* (
   const area = yield* core.pages
     .carry(handle, input.area, input.at)
     .pipe(Effect.catch(() => Effect.fail(new NotePageChanged())));
-  const picture = yield* core.pages
-    .picture(handle, area, tab.document)
-    .pipe(Effect.catch(() => Effect.succeed(undefined)));
+  const [picture, source] = yield* Effect.all(
+    [
+      core.pages
+        .picture(handle, area, tab.document)
+        .pipe(Effect.catch(() => Effect.succeed(undefined))),
+      // A local development page's build may say what the area shows; any other page says nothing.
+      core.pages
+        .sourceAt(handle, area, tab.document)
+        .pipe(Effect.catch(() => Effect.succeed(undefined))),
+    ],
+    { concurrency: 2 },
+  );
   const page = pageOf(tab);
   const url = page?.url ?? tab.url;
-  // A local development page's build may say what the area shows; any other page says nothing.
-  const source = yield* core.pages
-    .sourceAt(handle, area, tab.document)
-    .pipe(Effect.catch(() => Effect.succeed(undefined)));
   const at = yield* Clock.currentTimeMillis;
   // Decided on the tab as it is now: the page may have moved on, or another
   // note been added, while this one was pictured.

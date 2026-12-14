@@ -35,10 +35,14 @@ const logged = <T extends { seq: number }>(
   log: Log<T>,
   entry: Omit<T, "seq">,
   kept: number,
-): Log<T> => ({
-  entries: [...log.entries, { ...entry, seq: log.cursor + 1 } as T].slice(-kept),
-  cursor: log.cursor + 1,
-});
+): Log<T> => {
+  const next = { ...entry, seq: log.cursor + 1 } as T;
+  const entries =
+    log.entries.length >= kept
+      ? [...log.entries.slice(log.entries.length - kept + 1), next]
+      : [...log.entries, next];
+  return { entries, cursor: log.cursor + 1 };
+};
 
 /** The entries after `seq`. */
 export const since = <T extends { seq: number }>(log: Log<T>, seq: number): readonly T[] =>
@@ -61,12 +65,16 @@ export interface Mirror {
   readonly prompted?: { message: string; defaultText?: string };
   /** The window of its own the page opened last (a sign-in, say). */
   readonly opened?: { url: string };
+  /** The main frame's DevTools id in the document shown, once read. */
+  readonly mainFrame?: string;
   /** Browser's isolated world in the document shown, once made. */
   readonly world?: number;
   /** The accessibility domain is on for the document shown. */
   readonly accessibility: boolean;
   /** Browser's script painting a plain page white in new documents, by its id. */
   readonly white?: { id: string };
+  /** Browser's combined guard script is registered on this guest's new documents. */
+  readonly guards?: true;
 }
 
 export const emptyMirror: Mirror = {
@@ -79,8 +87,8 @@ export const emptyMirror: Mirror = {
   accessibility: false,
 };
 
-/** A new document, or a new guest, forgets what was the last one's: its
- * dialog, its world, what it asked. Its logs go on. */
+/** A new document forgets what was the last one's: its dialog, its world,
+ * what it asked. Its logs, statuses, and per-guest DevTools state go on. */
 export const newDocument = (mirror: Mirror): Mirror => ({
   console: mirror.console,
   network: mirror.network,
@@ -88,14 +96,16 @@ export const newDocument = (mirror: Mirror): Mirror => ({
   statuses: mirror.statuses,
   passkey: false,
   fullscreen: false,
-  accessibility: false,
+  accessibility: mirror.accessibility,
   ...(mirror.white ? { white: mirror.white } : {}),
+  ...(mirror.guards ? { guards: true as const } : {}),
 });
 
-/** A new guest keeps nothing Browser set up in the last: its white script is gone too. */
+/** A new guest keeps nothing Browser set up in the last: its white script,
+ * guards, and Accessibility domain are gone too. */
 export const newGuest = (mirror: Mirror): Mirror => {
-  const { white: _white, ...rest } = newDocument(mirror);
-  return rest;
+  const { white: _white, guards: _guards, ...rest } = newDocument(mirror);
+  return { ...rest, accessibility: false };
 };
 
 const cut = (text: string) =>
@@ -209,7 +219,12 @@ function documentStatus(mirror: Mirror, p: Params): Mirror {
   const statuses = new Map(mirror.statuses);
   statuses.delete(response.url);
   statuses.set(response.url, response.status);
-  return { ...mirror, statuses: new Map([...statuses].slice(-STATUSES_KEPT)) };
+  while (statuses.size > STATUSES_KEPT) {
+    const oldest = statuses.keys().next().value;
+    if (oldest === undefined) break;
+    statuses.delete(oldest);
+  }
+  return { ...mirror, statuses };
 }
 
 /** A request's end, as the network log keeps it. */
@@ -251,12 +266,18 @@ function dialogOpening(mirror: Mirror, p: Params): Mirror {
 function requestSent(mirror: Mirror, p: Params): Mirror {
   const request = p.request as { method?: string; url?: string } | undefined;
   if (typeof p.requestId !== "string" || !request?.url) return mirror;
-  const requests = new Map(mirror.requests).set(p.requestId, {
+  const requests = new Map(mirror.requests);
+  requests.set(p.requestId, {
     method: String(request.method ?? "GET"),
     url: withoutQuery(request.url),
     type: String(p.type ?? "Other"),
   });
-  return { ...mirror, requests: new Map([...requests].slice(-REQUESTS_KEPT)) };
+  while (requests.size > REQUESTS_KEPT) {
+    const oldest = requests.keys().next().value;
+    if (oldest === undefined) break;
+    requests.delete(oldest);
+  }
+  return { ...mirror, requests };
 }
 
 /** `mirror` after a DevTools event of the page's own, heard at `at`: the

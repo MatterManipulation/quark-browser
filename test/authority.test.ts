@@ -4,7 +4,6 @@
 import type { AgentAccess } from "@matter/sdk";
 import * as Result from "effect/Result";
 import { expect, test } from "vitest";
-import { emptyMirror } from "../src/devtools/mirror.js";
 import type { Answers } from "../src/grants.js";
 import type { AgentsNow } from "../src/pages/agents.js";
 import { agentGoesOn, agentTakes, needsOf, ownTakes } from "../src/pages/authority.js";
@@ -30,7 +29,8 @@ const page = (driver: WebDriver = { kind: "free" }, url = "https://a.test/"): Pa
     audible: false,
   },
   facts: { url, title: "", loading: false, canGoBack: false, canGoForward: false },
-  mirror: emptyMirror,
+  passkey: false,
+  fullscreen: false,
   setup: { state: "ready" },
   driver,
   holder: { kind: "person" },

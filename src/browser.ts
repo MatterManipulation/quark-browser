@@ -15,6 +15,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -116,26 +117,30 @@ const rowsOf = (matter: typeof Settings.Service) => ({
 });
 export type Rows = ReturnType<typeof rowsOf>;
 
-/** Browser's stored files, each with its first value. */
-const storedFiles = Effect.gen(function* () {
-  const profiles = yield* State.stored(browserStorage.profiles, {
-    file: "profiles.json",
-    initial: { profiles: [{ id: randomUUID(), name: "Default", default: true }] },
-  });
-  const saved = yield* State.stored(browserStorage.tabs, {
-    file: "tabs.json",
-    initial: { tabs: [] },
-  });
-  const choices = yield* State.stored(browserStorage.choices, {
-    file: "choices.json",
-    initial: {},
-  });
-  const downloads = yield* State.stored(browserStorage.downloads, {
-    file: "downloads.json",
-    initial: { downloads: [] },
-  });
-  return { profiles, saved, choices, downloads };
-});
+/** Browser's stored files, each with its first value, loaded concurrently. */
+const storedFiles = Effect.suspend(() =>
+  Effect.all(
+    {
+      profiles: State.stored(browserStorage.profiles, {
+        file: "profiles.json",
+        initial: { profiles: [{ id: randomUUID(), name: "Default", default: true }] },
+      }),
+      saved: State.stored(browserStorage.tabs, {
+        file: "tabs.json",
+        initial: { tabs: [] },
+      }),
+      choices: State.stored(browserStorage.choices, {
+        file: "choices.json",
+        initial: {},
+      }),
+      downloads: State.stored(browserStorage.downloads, {
+        file: "downloads.json",
+        initial: { downloads: [] },
+      }),
+    },
+    { concurrency: 4 },
+  ),
+);
 
 /** A scope already closed, for a recording that ended before this run. */
 const closedScope = Effect.gen(function* () {
@@ -147,17 +152,22 @@ const closedScope = Effect.gen(function* () {
 /** Browser's core over its files, its tabs restored from the saved ones. */
 const coreOf = (files: Effect.Success<typeof storedFiles>) =>
   Effect.gen(function* () {
+    const [{ tabs: savedTabs }, { profiles }, ended] = yield* Effect.all(
+      [files.saved.get, files.profiles.get, closedScope],
+      { concurrency: 3 },
+    );
     const core: Core = {
       state: yield* SubscriptionRef.make<TabsState>({
-        tabs: restored((yield* files.saved.get).tabs, (yield* files.profiles.get).profiles),
+        tabs: restored(savedTabs, profiles),
         clearing: new Map(),
         closed: [],
         agents: new Map(),
         activity: new Map(),
         windows: [],
-        recordings: cutOff((yield* files.saved.get).tabs, yield* closedScope),
+        recordings: cutOff(savedTabs, ended),
       }),
       scope: yield* Effect.scope,
+      lapses: yield* FiberMap.make<string>(),
       pages: yield* Pages,
       history: yield* History,
       agents: yield* MatterAgents,

@@ -8,26 +8,26 @@ import type { Link } from "./link.js";
  * window's again. Its touch follows: a phone's or tablet's takes taps. */
 export const emulate = (link: Link, size: PageSize | undefined, fit: number) =>
   size
-    ? link
-        .send("Emulation.setDeviceMetricsOverride", {
-          width: size.width,
-          height: size.height,
-          deviceScaleFactor: 0,
-          mobile: size.mobile,
-          scale: fit,
-        })
-        .pipe(
-          Effect.andThen(
-            link.send("Emulation.setTouchEmulationEnabled", {
-              enabled: size.mobile,
-              ...(size.mobile ? { maxTouchPoints: 5 } : {}),
-            }),
-          ),
-          Effect.asVoid,
-        )
-    : link
-        .send("Emulation.clearDeviceMetricsOverride")
-        .pipe(
-          Effect.andThen(link.send("Emulation.setTouchEmulationEnabled", { enabled: false })),
-          Effect.asVoid,
-        );
+    ? Effect.all(
+        [
+          link.send("Emulation.setDeviceMetricsOverride", {
+            width: size.width,
+            height: size.height,
+            deviceScaleFactor: 0,
+            mobile: size.mobile,
+            scale: fit,
+          }),
+          link.send("Emulation.setTouchEmulationEnabled", {
+            enabled: size.mobile,
+            ...(size.mobile ? { maxTouchPoints: 5 } : {}),
+          }),
+        ],
+        { concurrency: 2, discard: true },
+      )
+    : Effect.all(
+        [
+          link.send("Emulation.clearDeviceMetricsOverride"),
+          link.send("Emulation.setTouchEmulationEnabled", { enabled: false }),
+        ],
+        { concurrency: 2, discard: true },
+      );
