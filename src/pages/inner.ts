@@ -17,13 +17,13 @@ import type { PageCore } from "../core.js";
 import { emulate } from "../devtools/emulation.js";
 import { DialogOpened, type Link, type LinkFailure, viewport } from "../devtools/link.js";
 import { type Mirror, newDocument } from "../devtools/mirror.js";
-import { enable, pageWhite } from "../devtools/reads.js";
+import { type ChromeIdentity, enable } from "../devtools/reads.js";
 import { goTo } from "../devtools/steps.js";
 import { logged, SurfaceGone } from "../failures.js";
 import type { Grants } from "../grants.js";
 import type { OwnCards } from "../own-cards.js";
 import type { Agents } from "./agents.js";
-import { closedDirectives, directivesOf } from "./directives.js";
+import { closedDirectives, directivesOf, sameDirectives } from "./directives.js";
 import type { PageEvent, PageState, WebDownload } from "./model.js";
 import {
   drawnOf,
@@ -32,6 +32,7 @@ import {
   type PageRecord,
   type Surface,
   stateOf,
+  until,
 } from "./surface.js";
 
 export interface Inner {
@@ -53,6 +54,8 @@ export interface Inner {
   /** The sites the person answered Not now about in this run, as
    * `profile site`: their next card offers Block this site. Nothing stored. */
   readonly notNow: Ref.Ref<ReadonlySet<string>>;
+  /** Chromium's Chrome user-agent identity, read once per Browser run. */
+  readonly identity: Ref.Ref<ChromeIdentity | undefined>;
 }
 
 /** Whose each download going on is, by its id, as its first word decided. */
@@ -90,13 +93,42 @@ export const readScale = (link: Link, surface: Surface) =>
     }),
   );
 
+/** Updates the page's mirror, notifying `surface.record` only when one of
+ * its reactive fields (dialog, passkey, fullscreen) actually changed. Reads
+ * the current mirror when syncing `record` so a concurrent reset can never
+ * be overwritten by a pre-yield snapshot. */
+export const updateMirror = (surface: Surface, to: (mirror: Mirror) => Mirror) =>
+  Ref.modify(surface.mirror, (before) => {
+    const next = to(before);
+    const reactiveChanged =
+      next.dialog !== before.dialog ||
+      next.passkey !== before.passkey ||
+      next.fullscreen !== before.fullscreen;
+    return [reactiveChanged, next] as const;
+  }).pipe(
+    Effect.flatMap((reactiveChanged) =>
+      reactiveChanged
+        ? Ref.get(surface.mirror).pipe(
+            Effect.flatMap((current) =>
+              change(surface, ({ dialog: _dialog, ...record }) => ({
+                ...record,
+                ...(current.dialog ? { dialog: current.dialog } : {}),
+                passkey: current.passkey,
+                fullscreen: current.fullscreen,
+              })),
+            ),
+          )
+        : Effect.void,
+    ),
+  );
+
 const remember = (surface: Surface) => (to: (mirror: Mirror) => Mirror) =>
-  change(surface, (record) => ({ ...record, mirror: to(record.mirror) }));
+  Ref.update(surface.mirror, to);
 
 /** Fails once the page's own dialog is open. */
 const dialogOpened = (surface: Surface) =>
   SubscriptionRef.changes(surface.record).pipe(
-    Stream.filter((record) => record.mirror.dialog !== undefined),
+    Stream.filter((record) => record.dialog !== undefined),
     Stream.runHead,
     Effect.andThen(Effect.fail(new DialogOpened())),
   );
@@ -124,7 +156,7 @@ export const linkTo = (
       Effect.map((answer) => answer as T),
       Effect.catch(refused),
     ),
-  mirror: SubscriptionRef.get(surface.record).pipe(Effect.map((record) => record.mirror)),
+  mirror: Ref.get(surface.mirror),
   remember: remember(surface),
   dialogOpened: dialogOpened(surface),
   drawn: SubscriptionRef.get(surface.record).pipe(Effect.map(drawnOf)),
@@ -166,15 +198,20 @@ const applyNow = (inner: Inner, surface: Surface) =>
     Effect.gen(function* () {
       const record = yield* SubscriptionRef.get(surface.record);
       const directives = directivesOf(record, yield* inner.grants.answers, yield* inner.agents.now);
-      yield* inner.core
-        .configure(surface.handle, directives)
-        .pipe(
-          Effect.tapError(() =>
-            Effect.ignore(
-              inner.core.configure(surface.handle, closedDirectives(record, directives)),
+      const applied = yield* Ref.get(surface.configured);
+      if (applied && sameDirectives(applied, directives)) return;
+      yield* inner.core.configure(surface.handle, directives).pipe(
+        Effect.tap(() => Ref.set(surface.configured, directives)),
+        Effect.tapError(() =>
+          Ref.set(surface.configured, undefined).pipe(
+            Effect.andThen(
+              Effect.ignore(
+                inner.core.configure(surface.handle, closedDirectives(record, directives)),
+              ),
             ),
           ),
-        );
+        ),
+      );
     }),
   );
 
@@ -211,31 +248,59 @@ export const loadFailed = (surface: Surface, url: string, description: string) =
         facts: { ...record.facts, loading: false, failed: { code: 0, description, url } },
       }));
 
+/** How many times guest setup retries if Matter moves the guest's revision while
+ * setup is in flight (e.g. Electron's initial about:blank did-navigate right after attach). */
+const SETUP_RETRIES = 4;
+
+const isStaleRevision = (failure: LinkFailure) =>
+  failure._tag === "WEB_FAILED" && failure.reason === "WEB_STALE_REVISION";
+
 /** Sets up the guest a window draws now, once, before anything else reaches
  * it: Matter's directives, the DevTools domains, the theme, and where the
  * page was meant to go. Browser's own, never the call's that saw it drawn. */
-const setUp = (inner: Inner, surface: Surface, revision: string) =>
-  Effect.gen(function* () {
-    const link = ownLink(inner, surface, revision);
-    yield* apply(inner, surface);
-    yield* enable(link);
-    yield* pageWhite(link);
-    const { pending, size, fit } = yield* SubscriptionRef.get(surface.record);
-    // A size the page was laid out at holds in its new guest too; an unsure
-    // one is gone with the old guest.
-    if (typeof size === "object") yield* emulate(link, size, fit);
-    if (size === "unsure") yield* change(surface, (record) => laidOutAt(record, undefined));
-    // Kept until the page commits there or fails to: a guest drawn anew
-    // before then (a window restoring, the place that asks moving) is set up
-    // again and goes there, never left blank and loading.
-    if (pending) {
-      const error = yield* goTo(link, pending);
-      if (error) {
-        yield* change(surface, ({ pending: _pending, ...record }) => record);
-        yield* loadFailed(surface, pending, error);
+const setUp = (inner: Inner, surface: Surface, revision: string) => {
+  const attempt = (expected: string): Effect.Effect<void, LinkFailure> =>
+    Effect.gen(function* () {
+      const link = linkTo(inner, surface, Effect.succeed(expected), Effect.fail);
+      const { pending, size, fit } = yield* SubscriptionRef.get(surface.record);
+      const known = yield* Ref.get(inner.identity);
+      // Directives, DevTools domains, init scripts, and any custom page size run
+      // in one batch before the first navigation starts.
+      const identity = yield* enable(link, known, [
+        apply(inner, surface),
+        ...(typeof size === "object" ? [emulate(link, size, fit)] : []),
+      ]);
+      if (!known && identity) yield* Ref.set(inner.identity, identity);
+      if (size === "unsure") yield* change(surface, (record) => laidOutAt(record, undefined));
+      // Kept until the page commits there or fails to: a guest drawn anew
+      // before then (a window restoring, the place that asks moving) is set up
+      // again and goes there, never left blank and loading.
+      if (pending) {
+        const error = yield* goTo(link, pending);
+        if (error) {
+          yield* change(surface, ({ pending: _pending, ...record }) => record);
+          yield* loadFailed(surface, pending, error);
+        }
       }
+      yield* change(surface, (record) => ({ ...record, setup: { state: "ready" } }));
+    });
+
+  return Effect.gen(function* () {
+    let expected = (yield* SubscriptionRef.get(surface.record)).core?.revision ?? revision;
+    for (let tries = 0; ; tries += 1) {
+      const result = yield* Effect.result(attempt(expected));
+      if (result._tag === "Success") return;
+      if (!isStaleRevision(result.failure) || tries >= SETUP_RETRIES) {
+        return yield* Effect.fail(result.failure);
+      }
+      const next = yield* until(
+        surface,
+        (record) => !record.core?.attached || record.core.revision !== expected,
+      ).pipe(Effect.timeoutOption(2_000));
+      if (Option.isNone(next)) return yield* Effect.fail(result.failure);
+      if (!next.value.core?.attached) return;
+      expected = next.value.core.revision;
     }
-    yield* change(surface, (record) => ({ ...record, setup: { state: "ready" } }));
   }).pipe(
     Effect.catch((failure) =>
       Effect.logWarning("A page wasn't set up").pipe(
@@ -246,6 +311,7 @@ const setUp = (inner: Inner, surface: Surface, revision: string) =>
       ),
     ),
   );
+};
 
 /** Starts the set-up of the page's guest when it has one that isn't set up
  * and none is under way: a set-up that failed is tried again by whoever
@@ -255,18 +321,21 @@ export const setUpIfNeeded = (inner: Inner, surface: Surface) =>
     const revision = record.core?.attached ? record.core.revision : undefined;
     const due =
       revision !== undefined && record.setup.state !== "running" && record.setup.state !== "ready";
+    if (!due) return [Option.none<string>(), record] as const;
+    const { dialog: _dialog, ...rest } = record;
     return [
-      due ? Option.some(revision) : Option.none<string>(),
-      due
-        ? { ...record, setup: { state: "running" as const }, mirror: newDocument(record.mirror) }
-        : record,
+      Option.some(revision),
+      { ...rest, setup: { state: "running" as const }, passkey: false, fullscreen: false },
     ] as const;
   }).pipe(
     Effect.flatMap(
       Option.match({
         onNone: () => Effect.void,
         onSome: (revision) =>
-          Effect.asVoid(FiberHandle.run(surface.settingUp, setUp(inner, surface, revision))),
+          Ref.update(surface.mirror, newDocument).pipe(
+            Effect.andThen(FiberHandle.run(surface.settingUp, setUp(inner, surface, revision))),
+            Effect.asVoid,
+          ),
       }),
     ),
   );

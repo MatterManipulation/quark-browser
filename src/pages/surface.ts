@@ -7,7 +7,13 @@
 // asked for them), ended then too and also when the person touches the page
 // or their answers change. A stage of an operation runs as a fiber of the
 // sets it stands on (`during`); the fiber that ends a set is never in it.
-import type { WebHandle, WebProfile, WebRequestOfPage, WebSurfaceState } from "@matter/sdk";
+import type {
+  WebDirectives,
+  WebHandle,
+  WebProfile,
+  WebRequestOfPage,
+  WebSurfaceState,
+} from "@matter/sdk";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -17,6 +23,7 @@ import type * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as Option from "effect/Option";
 import type * as PubSub from "effect/PubSub";
+import type * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import type * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -26,7 +33,13 @@ import type { LinkFailure } from "../devtools/link.js";
 import type { Mirror } from "../devtools/mirror.js";
 import { type Drawn, drawnOf as drawn } from "../drawn.js";
 import type { PageSize } from "../sizes.js";
-import type { PageState, WebDriver, WebHolder, WebPermissionWaiting } from "./model.js";
+import type {
+  PageState,
+  WebDriver,
+  WebHolder,
+  WebPageDialog,
+  WebPermissionWaiting,
+} from "./model.js";
 
 /** What a page says of itself, read through DevTools: where it is, its
  * title, whether it loads, its history, and a load that failed. */
@@ -58,7 +71,12 @@ export interface PageRecord {
   /** Matter's last word on it: its guest, revision, document, zoom. */
   readonly core?: WebSurfaceState;
   readonly facts: Facts;
-  readonly mirror: Mirror;
+  /** The page's own dialog, while it waits for an answer. */
+  readonly dialog?: WebPageDialog;
+  /** A passkey request of the page's waits. */
+  readonly passkey: boolean;
+  /** The page is in full screen. */
+  readonly fullscreen: boolean;
   readonly setup: Setup;
   readonly driver: WebDriver;
   /** Whom the page's own navigations, popups and downloads are held to. */
@@ -104,6 +122,9 @@ export interface Surface {
   readonly handle: WebHandle;
   readonly profile: WebProfile;
   readonly record: SubscriptionRef.SubscriptionRef<PageRecord>;
+  /** Full DevTools event mirror (logs, requests, world, statuses); kept off
+   * `record` so high-frequency network/console events never wake page subscribers. */
+  readonly mirror: Ref.Ref<Mirror>;
   /** The page's own scope: closing it closes Matter's surface and ends everything here. */
   readonly scope: Scope.Scope;
   readonly reads: FiberSet.FiberSet;
@@ -117,6 +138,8 @@ export interface Surface {
   readonly happened: PubSub.PubSub<Happening>;
   /** One at a time: Matter applies the page's directives in the order Browser computed them. */
   readonly applying: Semaphore.Semaphore;
+  /** The directives Matter last applied to this guest, to skip unchanged re-applies. */
+  readonly configured: Ref.Ref<WebDirectives | undefined>;
   /** One at a time: a change of the page's size or fit. */
   readonly sizing: Semaphore.Semaphore;
   /** One at a time: a read of the page's scale, so none answers after a later one. */
@@ -186,7 +209,7 @@ export const drawnOf = (record: PageRecord): Drawn =>
   );
 
 export function stateOf(record: PageRecord, denied: (url: string) => boolean): PageState {
-  const { core, facts, mirror } = record;
+  const { core, facts } = record;
   // A request waits on show only while an agent drives: else its card is up.
   const waiting =
     record.driver.kind === "agent"
@@ -213,10 +236,10 @@ export function stateOf(record: PageRecord, denied: (url: string) => boolean): P
     ...(facts.failed ? { failed: facts.failed } : {}),
     ...(record.blocked ? { blocked: { url: record.blocked, denied: denied(record.blocked) } } : {}),
     ...(core?.crashed ? { crashed: core.crashed } : {}),
-    ...(mirror.dialog ? { dialog: mirror.dialog } : {}),
+    ...(record.dialog ? { dialog: record.dialog } : {}),
     ...(permission ? { permission } : {}),
-    ...(mirror.passkey ? { passkey: true as const } : {}),
-    ...(mirror.fullscreen ? { fullscreen: true as const } : {}),
+    ...(record.passkey ? { passkey: true as const } : {}),
+    ...(record.fullscreen ? { fullscreen: true as const } : {}),
     ...(core?.find ? { find: core.find } : {}),
     audible: core?.audible ?? false,
     ...(record.pointer ? { pointer: record.pointer } : {}),

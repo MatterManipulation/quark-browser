@@ -1,7 +1,7 @@
 {
   "id": "browser",
   "title": "Browser",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "kit": "2026.11.30.14",
   "description": "Open a page with your agent and point to the part you mean.",
   "window": {

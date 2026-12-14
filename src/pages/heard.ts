@@ -10,7 +10,6 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FiberHandle from "effect/FiberHandle";
 import * as FiberMap from "effect/FiberMap";
-import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -19,7 +18,15 @@ import { whereabouts } from "../devtools/reads.js";
 import { menuOf } from "../menu.js";
 import { downloadBy, driverAfter } from "../policy.js";
 import { shortcutOf } from "../shortcuts.js";
-import { change, configure, type Inner, ownLink, readScale, setUpIfNeeded } from "./inner.js";
+import {
+  change,
+  configure,
+  type Inner,
+  ownLink,
+  readScale,
+  setUpIfNeeded,
+  updateMirror,
+} from "./inner.js";
 import type { WebDownload, WebOpening } from "./model.js";
 import { inspected, recordingEnded } from "./recording.js";
 import { asked, requestEnded, syncCards } from "./requests.js";
@@ -59,23 +66,32 @@ const learn = (inner: Inner, surface: Surface) =>
  * loads it again: it is set up, and goes back where the page was. */
 const coreSaid = (inner: Inner, surface: Surface, core: WebSurfaceState) =>
   Effect.gen(function* () {
+    const was = (yield* SubscriptionRef.get(surface.record)).core;
+    const anew = core.attached && !was?.attached;
+    const docChanged = !!was && was.document !== core.document;
+    // Reset mirror and directives before publishing `core.attached: true` so a
+    // caller waiting in `ready()` never reads the previous guest's state.
+    if (anew || !core.attached) {
+      yield* Ref.update(surface.mirror, newGuest);
+      yield* Ref.set(surface.configured, undefined);
+    } else if (docChanged) {
+      yield* Ref.update(surface.mirror, newDocument);
+    }
     yield* change(surface, (record) => {
-      const was = record.core;
-      const anew = core.attached && !was?.attached;
       const back =
         anew && was && !record.pending && /^https?:/.test(record.facts.url)
           ? { pending: record.facts.url }
           : {};
+      const { dialog: _dialog, ...withoutDialog } = record;
+      const base =
+        anew || !core.attached || docChanged
+          ? { ...withoutDialog, passkey: false, fullscreen: false }
+          : record;
       return {
-        ...record,
+        ...base,
         ...back,
         core,
-        setup: core.attached && !anew ? record.setup : { state: "none" },
-        mirror: anew
-          ? newGuest(record.mirror)
-          : was && was.document !== core.document
-            ? newDocument(record.mirror)
-            : record.mirror,
+        setup: core.attached && !anew ? record.setup : { state: "none" as const },
       };
     });
     if (core.attached) yield* setUpIfNeeded(inner, surface);
@@ -83,13 +99,14 @@ const coreSaid = (inner: Inner, surface: Surface, core: WebSurfaceState) =>
   });
 
 const committed = (record: PageRecord, url: string, document: string | undefined): PageRecord => {
-  const { goingFor: _goingFor, blocked: _blocked, pending, ...rest } = record;
+  const { goingFor: _goingFor, blocked: _blocked, dialog: _dialog, pending, ...rest } = record;
   return {
     ...rest,
     // A blank guest's own commit is not the page arriving where it goes.
     ...(pending && url === "about:blank" ? { pending } : {}),
     starting: false,
-    mirror: newDocument(record.mirror),
+    passkey: false,
+    fullscreen: false,
     facts: {
       url,
       title: "",
@@ -113,6 +130,7 @@ const navigation = (
         starting: true,
         facts: { ...record.facts, loading: true },
       }));
+    yield* Ref.update(surface.mirror, newDocument);
     yield* change(surface, (record) => committed(record, event.url, event.document));
     yield* configure(inner, surface);
     yield* Effect.forkIn(learn(inner, surface), surface.scope);
@@ -228,12 +246,9 @@ const devtools = (inner: Inner, surface: Surface, event: Extract<WebEvent, { typ
     if (event.dropped) return;
     const now = yield* Clock.currentTimeMillis;
     const params = event.params as Readonly<Record<string, unknown>> | undefined;
-    // Most of what DevTools says changes nothing Browser keeps: the record is
-    // left as it is then, and nobody is told.
-    yield* SubscriptionRef.updateSome(surface.record, (record) => {
-      const mirror = mirrored(record.mirror, event.method, params, now);
-      return mirror === record.mirror ? Option.none() : Option.some({ ...record, mirror });
-    });
+    // High-frequency events (network, console) update only `surface.mirror`;
+    // `surface.record` is notified only when dialog, passkey, or fullscreen changes.
+    yield* updateMirror(surface, (mirror) => mirrored(mirror, event.method, params, now));
     if (!loadEnded(event.method)) return;
     // The main frame's load ended: its title and history are read, and only
     // then is it loaded, so whoever waits for the load reads its title.

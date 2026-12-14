@@ -6,9 +6,11 @@ import {
   EDIT,
   FILE_FIELD,
   GIVE_FILES,
-  QUIET,
+  POLL_QUIET,
+  PREPARE_ACT,
   SELECT_WORD,
   SOURCE_AT,
+  WATCH_QUIET,
 } from "../src/devtools/functions.js";
 import {
   PAGE_WHITE,
@@ -95,19 +97,31 @@ test("the word at a field's caret is chosen whole, without the space after it, f
 test("a page is quiet only once its scrolling stops: a key's smooth scroll is waited for, not answered mid-way", async () => {
   vi.useFakeTimers();
   try {
-    let quiet: boolean | undefined;
-    void (new Function(`return (${QUIET})`)()(300, 3_000) as Promise<boolean>).then((value) => {
-      quiet = value;
-    });
+    const watch = new Function(`return (${WATCH_QUIET})`)() as () => void;
+    const poll = new Function(`return (${POLL_QUIET})`)() as (
+      needMs: number,
+      activeNeedMs?: number,
+    ) => {
+      done: boolean;
+      idle: number;
+      active: boolean;
+    };
+    watch();
     // The page scrolls a frame at a time for 600 ms.
     for (let at = 0; at <= 600; at += 50) {
       window.dispatchEvent(new Event("scroll"));
       await vi.advanceTimersByTimeAsync(50);
     }
-    await vi.advanceTimersByTimeAsync(200);
-    expect(quiet).toBeUndefined();
-    await vi.advanceTimersByTimeAsync(150);
-    expect(quiet).toBe(true);
+    expect(poll(120, 120)).toMatchObject({ done: false, active: true });
+    await vi.advanceTimersByTimeAsync(50);
+    // Activity promotes a fast 60 ms window to the full 120 ms quiet window.
+    expect(poll(60, 120)).toMatchObject({ done: false, active: true });
+    await vi.advanceTimersByTimeAsync(75);
+    expect(poll(60, 120)).toMatchObject({ done: true, active: true });
+    // Once quiet, the watcher has disconnected itself cleanly.
+    expect((window as unknown as Record<symbol, unknown>)[Symbol.for("browser.quiet")]).toBe(
+      undefined,
+    );
   } finally {
     vi.useRealTimers();
   }
@@ -230,4 +244,30 @@ test("the files go to the field only while its ref still names it, in the page, 
   const widget = byId("widget");
   widget.replaceWith(widget.cloneNode(true));
   expect(give(report, choose)).toBe(false);
+});
+
+test("PREPARE_ACT checks coverage, disabled, file picker, and landing in one turn", () => {
+  document.body.innerHTML = `
+    <button id="ok"><span id="child">Save</span></button>
+    <div id="cover">Modal</div>
+    <button id="off" disabled>Off</button>
+    <label id="lbl"><input id="pick" type="file"> Upload</label>`;
+  const prepare = new Function(`return (${PREPARE_ACT})`)() as (
+    over: Element | null,
+    checkDisabled: boolean,
+    checkFile: boolean,
+    judging: "press" | "move" | null,
+  ) => string;
+  const ok = document.getElementById("ok") as HTMLElement;
+  const child = document.getElementById("child") as HTMLElement;
+  const cover = document.getElementById("cover") as HTMLElement;
+  const off = document.getElementById("off") as HTMLElement;
+  const lbl = document.getElementById("lbl") as HTMLElement;
+  expect(prepare.call(ok, cover, true, true, "press")).toBe("covered");
+  expect(prepare.call(ok, child, true, true, "press")).toBe("ok");
+  expect(prepare.call(child, ok, true, true, null)).toBe("ok");
+  expect(prepare.call(off, null, true, true, "press")).toBe("disabled");
+  expect(prepare.call(off, null, false, true, "press")).toBe("ok");
+  expect(prepare.call(lbl, null, true, true, "press")).toBe("file-picker");
+  expect(prepare.call(lbl, null, true, false, "press")).toBe("ok");
 });

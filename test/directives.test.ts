@@ -3,7 +3,6 @@
 // what it may use, from whom its document is held to and the person's answers.
 import { WEB_LIMITS } from "@matter/sdk";
 import { expect, test } from "vitest";
-import { emptyMirror } from "../src/devtools/mirror.js";
 import type { Answers } from "../src/grants.js";
 import type { Grant } from "../src/model.js";
 import type { AgentsNow } from "../src/pages/agents.js";
@@ -21,7 +20,8 @@ const page = (holder: WebHolder, url = "https://a.test/"): PageRecord => ({
   handle: "h1",
   profile: PROFILE,
   facts: { url, title: "", loading: false, canGoBack: false, canGoForward: false },
-  mirror: emptyMirror,
+  passkey: false,
+  fullscreen: false,
   setup: { state: "ready" },
   driver: holder.kind === "agent" ? { kind: "agent", agent: holder.agent } : { kind: "free" },
   holder,

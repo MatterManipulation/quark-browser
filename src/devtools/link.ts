@@ -60,18 +60,31 @@ export const frames = (link: Link) =>
       walk(frameTree);
       return { main: frameTree.frame, inside };
     }),
+    Effect.tap(({ main }) =>
+      link.mirror.pipe(
+        Effect.flatMap((mirror) =>
+          mirror.mainFrame === main.id
+            ? Effect.void
+            : link.remember((each) => ({ ...each, mainFrame: main.id })),
+        ),
+      ),
+    ),
   );
 
 /** Browser's isolated world in the document shown, made on first use. */
-const isolated = Effect.fn(function* (link: Link) {
-  const { world } = yield* link.mirror;
+export const isolated = Effect.fn(function* (link: Link) {
+  const { world, mainFrame } = yield* link.mirror;
   if (world !== undefined) return world;
-  const { main } = yield* frames(link);
+  const frameId = mainFrame ?? (yield* frames(link)).main.id;
   const { executionContextId } = yield* link.send<{ executionContextId: number }>(
     "Page.createIsolatedWorld",
-    { frameId: main.id, worldName: "browser", grantUniveralAccess: false },
+    { frameId, worldName: "browser", grantUniveralAccess: false },
   );
-  yield* link.remember((mirror) => ({ ...mirror, world: executionContextId }));
+  yield* link.remember((mirror) => ({
+    ...mirror,
+    mainFrame: frameId,
+    world: executionContextId,
+  }));
   return executionContextId;
 });
 
@@ -82,15 +95,6 @@ export const objectOf = Effect.fn(function* (link: Link, node: number) {
     executionContextId: yield* isolated(link),
   });
   return object.objectId;
-});
-
-/** The document, as an object Browser's functions take. */
-export const documentOf = Effect.fn(function* (link: Link) {
-  const { result } = yield* link.send<{ result: { objectId?: string } }>("Runtime.evaluate", {
-    expression: "document",
-    contextId: yield* isolated(link),
-  });
-  return result.objectId;
 });
 
 /** Calls one of Browser's own functions (`functions.ts`) on an object of the
@@ -126,7 +130,7 @@ export const call = <T>(
 export const evaluate = <T>(
   link: Link,
   expression: string,
-  options: { userGesture?: boolean; awaitPromise?: boolean } = {},
+  options: { userGesture?: boolean; awaitPromise?: boolean; contextId?: number } = {},
 ): Effect.Effect<T | undefined, LinkFailure> =>
   link
     .send<{ result?: { value?: unknown } }>("Runtime.evaluate", {
@@ -167,3 +171,5 @@ export const viewport = (link: Link) =>
         };
       }),
     );
+
+export type Viewport = Effect.Success<ReturnType<typeof viewport>>;

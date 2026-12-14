@@ -5,6 +5,7 @@ import type { CallAgent, StateRef, StateWriteFailed } from "@matter/sdk";
 import type { Agents as MatterAgents, QuarkState } from "@matter/sdk/backend";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import type * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -27,6 +28,8 @@ export interface Core {
   readonly state: SubscriptionRef.SubscriptionRef<TabsState>;
   /** Browser's run: what Browser does of its own lives here. */
   readonly scope: Scope.Scope;
+  /** Per-tab timer fibers that clear an agent's acting/working indicator once idle. */
+  readonly lapses: FiberMap.FiberMap<string>;
   readonly pages: typeof Pages.Service;
   readonly history: typeof History.Service;
   readonly agents: typeof MatterAgents.Service;

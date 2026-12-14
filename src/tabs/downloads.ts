@@ -267,15 +267,22 @@ const heard = Effect.fn(function* (inner: Inner, event: WebDownload) {
 });
 
 /** A download going as Browser stopped won't be heard of again: how it
- * ended isn't known, which is all its record can say. */
+ * ended isn't known, which is all its record can say. Skips writing when none
+ * were interrupted, avoiding an unnecessary startup disk write. */
 const interrupted = (inner: Inner) =>
-  inner.core.downloads.change((file) => {
-    file.downloads = file.downloads.map((each) =>
-      each.state === "going" || each.state === "held"
-        ? { ...each, state: "unknown" as const }
-        : each,
-    );
-  });
+  list(inner).pipe(
+    Effect.flatMap((all) =>
+      all.some((each) => each.state === "going" || each.state === "held")
+        ? inner.core.downloads.change((file) => {
+            file.downloads = file.downloads.map((each) =>
+              each.state === "going" || each.state === "held"
+                ? { ...each, state: "unknown" as const }
+                : each,
+            );
+          })
+        : Effect.void,
+    ),
+  );
 
 /** Puts a finished download exactly where the person chose to save it,
  * under the name they gave, as their save dialog confirmed. */

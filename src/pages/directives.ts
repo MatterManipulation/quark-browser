@@ -78,3 +78,7 @@ export const closedDirectives = (record: PageRecord, directives: WebDirectives):
   permissions: [],
   ...(record.holder.kind === "agent" ? { navigation: { kind: "sites", sites: [] } } : {}),
 });
+
+/** Whether two directive sets ask Matter for the exact same policy. */
+export const sameDirectives = (a: WebDirectives, b: WebDirectives): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);

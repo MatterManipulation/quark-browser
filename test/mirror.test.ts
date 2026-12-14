@@ -146,7 +146,7 @@ test("a new document forgets the last one's dialog and words but keeps the logs 
     white: { id: "script-1" },
   };
   const next = newDocument(before);
-  expect(next).toMatchObject({ passkey: false, fullscreen: false, accessibility: false });
+  expect(next).toMatchObject({ passkey: false, fullscreen: false, accessibility: true });
   expect(next.dialog).toBeUndefined();
   expect(next.world).toBeUndefined();
   expect(next.console).toBe(before.console);
@@ -155,7 +155,9 @@ test("a new document forgets the last one's dialog and words but keeps the logs 
     ["https://a.test/gone", 404],
   ]);
   expect(next.white).toEqual({ id: "script-1" });
-  expect(newGuest(before).white).toBeUndefined();
+  const guest = newGuest(before);
+  expect(guest.white).toBeUndefined();
+  expect(guest.accessibility).toBe(false);
   // The latest twenty statuses are kept, the newest word for an address last.
   const statuses = after([
     ...Array.from({ length: 25 }, (_, n) => status(`https://a.test/${n}`, 200)),

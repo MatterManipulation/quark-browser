@@ -3,7 +3,10 @@
 // prompt, a dialog, the system's file picker; and the pictures it takes.
 import { expect, it } from "@effect/vitest";
 import { WebFailed } from "@matter/sdk";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { PROMPT_ASKED } from "../src/devtools/guards.js";
 import type { WebAction } from "../src/pages/model.js";
 import { BUTTON, FIELD } from "./core.js";
@@ -205,7 +208,11 @@ it.effect(
       let open = false;
       r.core.knobs.instead = ({ handle: target, method, params }) => {
         // The page's timer opens a dialog as Browser waits for the page to go quiet.
-        if (!open && method === "Runtime.callFunctionOn" && params.awaitPromise === true) {
+        if (
+          !open &&
+          method === "Runtime.evaluate" &&
+          String(params.expression).includes("browser.quiet")
+        ) {
           open = true;
           r.core.emit({
             type: "cdp",
@@ -215,7 +222,9 @@ it.effect(
           });
         }
         // While the dialog is open, the page runs no script.
-        return open && method === "Runtime.callFunctionOn" ? Effect.never : undefined;
+        return open && (method === "Runtime.callFunctionOn" || method === "Runtime.evaluate")
+          ? Effect.never
+          : undefined;
       };
       expect(yield* through(acting(r, handle, click()))).toMatchObject({
         dialog: { kind: "alert", message: "Saved" },
@@ -420,5 +429,93 @@ it.effect(
       expect(r.core.captures.map((each) => each.command.rect)).toEqual([
         { x: 400, y: 200, width: 240, height: 160 },
       ]);
+    }),
+);
+
+it.effect(
+  "an action waits for XHR/Fetch it triggered before settling, while ignoring requests already in flight before it",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.opened(own);
+      // A pre-existing long-poll was already open before the click and never finishes.
+      r.core.emit({
+        type: "cdp",
+        handle,
+        method: "Network.requestWillBeSent",
+        params: {
+          requestId: "prior-poll",
+          type: "Fetch",
+          request: { method: "GET", url: "https://a.test/events" },
+        },
+      });
+      yield* r.heard(handle);
+      // Clicking starts a new fetch that finishes after 200ms.
+      const fetchSent = yield* Deferred.make<void>();
+      r.core.knobs.after = ({ handle: target, method, params }) =>
+        method === "Input.dispatchMouseEvent" && params.type === "mouseReleased"
+          ? Effect.sync(() => {
+              r.core.emit({
+                type: "cdp",
+                handle: target,
+                method: "Network.requestWillBeSent",
+                params: {
+                  requestId: "act-fetch",
+                  type: "Fetch",
+                  request: { method: "POST", url: "https://a.test/save" },
+                },
+              });
+            }).pipe(Effect.andThen(Deferred.succeed(fetchSent, undefined)), Effect.asVoid)
+          : Effect.void;
+      const acting$ = yield* Effect.forkChild(acting(r, handle, click()));
+      yield* Deferred.await(fetchSent);
+      yield* r.heard(handle);
+      // Past the 120ms quiet window, the action is still waiting on its fetch.
+      yield* TestClock.adjust("200 millis");
+      expect(acting$.pollUnsafe()).toBeUndefined();
+      // Once the fetch responds, the action settles cleanly even though prior-poll stays open.
+      r.core.emit({
+        type: "cdp",
+        handle,
+        method: "Network.responseReceived",
+        params: { requestId: "act-fetch", type: "Fetch", response: { status: 200 } },
+      });
+      yield* r.heard(handle);
+      yield* TestClock.adjust("200 millis");
+      expect(yield* Fiber.join(acting$)).toMatchObject({ settled: true });
+    }),
+);
+
+it.effect(
+  "a hanging XHR/Fetch started by an action caps its network wait at 1 s and settles on DOM quiet instead of hanging to the 3 s cap",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.opened(own);
+      const sent = yield* Deferred.make<void>();
+      r.core.knobs.after = ({ handle: target, method, params }) =>
+        method === "Input.dispatchMouseEvent" && params.type === "mouseReleased"
+          ? Effect.sync(() => {
+              r.core.emit({
+                type: "cdp",
+                handle: target,
+                method: "Network.requestWillBeSent",
+                params: {
+                  requestId: "new-long-poll",
+                  type: "Fetch",
+                  request: { method: "GET", url: "https://a.test/stream" },
+                },
+              });
+            }).pipe(Effect.andThen(Deferred.succeed(sent, undefined)), Effect.asVoid)
+          : Effect.void;
+      const acting$ = yield* Effect.forkChild(acting(r, handle, click()));
+      yield* Deferred.await(sent);
+      yield* r.heard(handle);
+      // Still waiting on the new request at 500 ms.
+      yield* TestClock.adjust("500 millis");
+      expect(acting$.pollUnsafe()).toBeUndefined();
+      // Past the 1 s network cap (+ 120 ms quiet grace), settles cleanly even though stream stays open.
+      yield* TestClock.adjust("700 millis");
+      expect(yield* Fiber.join(acting$)).toMatchObject({ settled: true });
     }),
 );

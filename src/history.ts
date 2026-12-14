@@ -97,6 +97,7 @@ const opened = Effect.fn(function* (dataDir: string) {
   );
   yield* asked(() => {
     db.pragma("journal_mode = WAL");
+    db.pragma("synchronous = NORMAL");
     if (initialize)
       db.transaction(() => {
         db.exec(SCHEMA);
@@ -106,107 +107,125 @@ const opened = Effect.fn(function* (dataDir: string) {
   return db;
 });
 
-/** A visit to `url` in a profile; `typed` when the person typed or picked it. */
-const visit = (
-  db: Database.Database,
-  profile: string,
-  url: string,
-  title: string,
-  at: number,
-  typed = false,
-) => {
-  db.prepare(
-    `INSERT INTO pages (profile, url, title, visits, typed, last) VALUES (?, ?, ?, 1, ?, ?)
-         ON CONFLICT (profile, url) DO UPDATE SET visits = visits + 1, typed = typed + excluded.typed,
-           last = excluded.last, title = CASE WHEN excluded.title = '' THEN title ELSE excluded.title END`,
-  ).run(profile, url, title.slice(0, TITLE_MAX), typed ? 1 : 0, at);
-  trim(db, profile);
-};
-
-/** A page's title, once the page names itself after its visit. */
-const retitle = (db: Database.Database, profile: string, url: string, title: string) => {
-  db.prepare("UPDATE pages SET title = ? WHERE profile = ? AND url = ?").run(
-    title.slice(0, TITLE_MAX),
-    profile,
-    url,
-  );
-};
-
-const trim = (db: Database.Database, profile: string) => {
-  db.prepare(
-    `DELETE FROM pages WHERE profile = ? AND rowid IN (
-           SELECT rowid FROM pages WHERE profile = ? ORDER BY last DESC LIMIT -1 OFFSET ?)`,
-  ).run(profile, profile, HISTORY_KEPT);
-};
-
-/** The pages that match every word typed, most likely first: visited often
- * and lately, typed before, and matching the start of the host. */
-const suggest = (
-  db: Database.Database,
-  profile: string,
-  typed: string,
-  limit: number,
-  now: number,
-): Visited[] => {
-  const words = typed.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
-  if (!words.length) return [];
-  const where = words.map(() => "(instr(lower(url), ?) > 0 OR instr(lower(title), ?) > 0)");
-  const rows = db
-    .prepare(
-      `SELECT url, title, visits, typed, last FROM pages WHERE profile = ? AND ${where.join(" AND ")}
-         ORDER BY last DESC LIMIT 400`,
-    )
-    .all(profile, ...words.flatMap((word) => [word, word])) as (Visited & { typed: number })[];
-  const first = words[0] ?? "";
-  return rows
-    .map((row) => ({ row, score: score(row, first, now) }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit)
-    .map(({ row }) => ({ url: row.url, title: row.title, visits: row.visits, last: row.last }));
-};
-
-/** A page of a profile's history, newest first, matching `query` when given. */
-const list = (
-  db: Database.Database,
-  profile: string,
-  query: string,
-  before?: number,
-): { pages: Visited[]; more: boolean } => {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
-  const where = words.map(() => "AND (instr(lower(url), ?) > 0 OR instr(lower(title), ?) > 0)");
-  const rows = db
-    .prepare(
-      `SELECT url, title, visits, last FROM pages WHERE profile = ? ${before === undefined ? "" : "AND last < ?"}
-         ${where.join(" ")} ORDER BY last DESC LIMIT ?`,
-    )
-    .all(
-      profile,
-      ...(before === undefined ? [] : [before]),
-      ...words.flatMap((word) => [word, word]),
-      HISTORY_PAGE + 1,
-    ) as Visited[];
-  return { pages: rows.slice(0, HISTORY_PAGE), more: rows.length > HISTORY_PAGE };
-};
-
-const forget = (db: Database.Database, profile: string, url: string) => {
-  db.prepare("DELETE FROM pages WHERE profile = ? AND url = ?").run(profile, url);
-};
-
-const clear = (db: Database.Database, profile: string) => {
-  db.prepare("DELETE FROM pages WHERE profile = ?").run(profile);
-};
-
-/** What Browser asks of the database, each one statement. */
+/** What Browser asks of the database, with prepared statements kept for the run. */
 function queries(db: Database.Database) {
+  const visitStmt = db.prepare(
+    `INSERT INTO pages (profile, url, title, visits, typed, last) VALUES (?, ?, ?, 1, ?, ?)
+       ON CONFLICT (profile, url) DO UPDATE SET visits = visits + 1, typed = typed + excluded.typed,
+         last = excluded.last, title = CASE WHEN excluded.title = '' THEN title ELSE excluded.title END
+       RETURNING visits`,
+  );
+  const retitleStmt = db.prepare("UPDATE pages SET title = ? WHERE profile = ? AND url = ?");
+  const trimStmt = db.prepare(
+    `DELETE FROM pages WHERE profile = ? AND rowid IN (
+         SELECT rowid FROM pages WHERE profile = ? ORDER BY last DESC LIMIT -1 OFFSET ?)`,
+  );
+  const forgetStmt = db.prepare("DELETE FROM pages WHERE profile = ? AND url = ?");
+  const clearStmt = db.prepare("DELETE FROM pages WHERE profile = ?");
+
+  // Exact per-profile row counts so `trim` runs only when an insert actually crosses HISTORY_KEPT.
+  const counts = new Map<string, number>();
+  for (const row of db
+    .prepare("SELECT profile, COUNT(*) AS count FROM pages GROUP BY profile")
+    .all() as { profile: string; count: number }[])
+    counts.set(row.profile, row.count);
+
+  const suggestStmts = new Map<number, Database.Statement>();
+  const suggestStmtFor = (wordCount: number) => {
+    let stmt = suggestStmts.get(wordCount);
+    if (!stmt) {
+      const where = Array.from(
+        { length: wordCount },
+        () => "(instr(lower(url), ?) > 0 OR instr(lower(title), ?) > 0)",
+      ).join(" AND ");
+      stmt = db.prepare(
+        `SELECT url, title, visits, typed, last FROM pages WHERE profile = ? AND ${where}
+           ORDER BY last DESC LIMIT 400`,
+      );
+      suggestStmts.set(wordCount, stmt);
+    }
+    return stmt;
+  };
+
+  const listStmts = new Map<string, Database.Statement>();
+  const listStmtFor = (wordCount: number, hasBefore: boolean) => {
+    const key = `${wordCount}:${hasBefore ? 1 : 0}`;
+    let stmt = listStmts.get(key);
+    if (!stmt) {
+      const where = Array.from(
+        { length: wordCount },
+        () => "AND (instr(lower(url), ?) > 0 OR instr(lower(title), ?) > 0)",
+      ).join(" ");
+      stmt = db.prepare(
+        `SELECT url, title, visits, last FROM pages WHERE profile = ? ${hasBefore ? "AND last < ?" : ""}
+           ${where} ORDER BY last DESC LIMIT ?`,
+      );
+      listStmts.set(key, stmt);
+    }
+    return stmt;
+  };
+
   return {
-    visit: (profile: string, url: string, title: string, at: number, typed?: boolean) =>
-      visit(db, profile, url, title, at, typed),
-    retitle: (profile: string, url: string, title: string) => retitle(db, profile, url, title),
-    suggest: (profile: string, typed: string, limit: number, now: number) =>
-      suggest(db, profile, typed, limit, now),
-    list: (profile: string, query: string, before?: number) => list(db, profile, query, before),
-    forget: (profile: string, url: string) => forget(db, profile, url),
-    clear: (profile: string) => clear(db, profile),
+    /** A visit to `url` in a profile; `typed` when the person typed or picked it. */
+    visit: (profile: string, url: string, title: string, at: number, typed = false) => {
+      const row = visitStmt.get(profile, url, title.slice(0, TITLE_MAX), typed ? 1 : 0, at) as
+        | { visits: number }
+        | undefined;
+      if (row?.visits !== 1) return;
+      const next = (counts.get(profile) ?? 0) + 1;
+      if (next > HISTORY_KEPT) {
+        const { changes } = trimStmt.run(profile, profile, HISTORY_KEPT);
+        counts.set(profile, Math.max(0, next - changes));
+      } else {
+        counts.set(profile, next);
+      }
+    },
+    /** A page's title, once the page names itself after its visit. */
+    retitle: (profile: string, url: string, title: string) => {
+      retitleStmt.run(title.slice(0, TITLE_MAX), profile, url);
+    },
+    /** The pages that match every word typed, most likely first: visited often
+     * and lately, typed before, and matching the start of the host. */
+    suggest: (profile: string, typed: string, limit: number, now: number): Visited[] => {
+      const words = typed.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
+      if (!words.length) return [];
+      const rows = suggestStmtFor(words.length).all(
+        profile,
+        ...words.flatMap((word) => [word, word]),
+      ) as (Visited & { typed: number })[];
+      const first = words[0] ?? "";
+      return rows
+        .map((row) => ({ row, score: score(row, first, now) }))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit)
+        .map(({ row }) => ({ url: row.url, title: row.title, visits: row.visits, last: row.last }));
+    },
+    /** A page of a profile's history, newest first, matching `query` when given. */
+    list: (
+      profile: string,
+      query: string,
+      before?: number,
+    ): { pages: Visited[]; more: boolean } => {
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 8);
+      const rows = listStmtFor(words.length, before !== undefined).all(
+        profile,
+        ...(before === undefined ? [] : [before]),
+        ...words.flatMap((word) => [word, word]),
+        HISTORY_PAGE + 1,
+      ) as Visited[];
+      return { pages: rows.slice(0, HISTORY_PAGE), more: rows.length > HISTORY_PAGE };
+    },
+    forget: (profile: string, url: string) => {
+      const info = forgetStmt.run(profile, url);
+      if (info.changes > 0) {
+        const current = counts.get(profile);
+        if (current !== undefined) counts.set(profile, Math.max(0, current - info.changes));
+      }
+    },
+    clear: (profile: string) => {
+      clearStmt.run(profile);
+      counts.set(profile, 0);
+    },
   };
 }
 

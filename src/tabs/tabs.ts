@@ -5,6 +5,7 @@ import type { WebHandle } from "@matter/sdk";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FiberMap from "effect/FiberMap";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -147,6 +148,7 @@ const close = Effect.fn(function* (
     },
   );
   if (!tab) return;
+  yield* FiberMap.remove(core.lapses, id);
   yield* dropRecording(core, id);
   if (tab.page.state === "open") yield* Scope.close(tab.page.scope, Exit.void);
   const driver = pageOf(tab)?.driver;
