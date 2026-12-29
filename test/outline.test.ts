@@ -192,6 +192,25 @@ test("a board and a card that take clicks are each one to act on, and so is what
   ]);
 });
 
+test("a picture's card is one to act on beside the button on it", () => {
+  const tree: AxNode[] = [
+    node("1", "RootWebArea", "Photos", { childIds: ["2"] }),
+    node("2", "generic", "", { parentId: "1", backendDOMNodeId: 11, childIds: ["3", "4"] }),
+    node("3", "img", "Sunset over the harbour", { parentId: "2", backendDOMNodeId: 12 }),
+    node("4", "generic", "", { parentId: "2", backendDOMNodeId: 21, childIds: ["5"] }),
+    node("5", "StaticText", "♥", { parentId: "4" }),
+  ];
+  const { lines } = outlineOf(tree, {
+    maxChars: 10_000,
+    factsOf: (id) => (id % 10 === 1 ? { clickable: true } : {}),
+  });
+  expect(written(lines)).toEqual([
+    'clickable "♥" @11',
+    '  img "Sunset over the harbour"',
+    '  clickable "♥" @21',
+  ]);
+});
+
 test("what takes clicks inside a heading or a region of the same name is one to act on", () => {
   const tree: AxNode[] = [
     node("1", "RootWebArea", "Page", { childIds: ["2", "3"] }),

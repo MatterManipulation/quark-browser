@@ -365,14 +365,15 @@ const rolelessClickable = (
   wordsUnder(byId, node.nodeId).length > 0;
 
 /** What a role-less clickable holds that takes clicks too: nothing, others
- * beside words of its own, or one that holds `all` its words. */
+ * beside words or a picture of its own, or one that holds `all` it has. */
 const holdsClickable = (reading: Reading, node: AxNode, depth = 0): "none" | "some" | "all" => {
   const { byId, options } = reading;
   const factsOf = (each: AxNode) =>
     each.backendDOMNodeId === undefined ? undefined : options.factsOf?.(each.backendDOMNodeId);
   const spoken = (node.childIds ?? []).flatMap((id) => {
     const child = byId.get(id);
-    return child && !factsOf(child)?.hidden && wordsUnder(byId, id) ? [child] : [];
+    const says = wordsUnder(byId, id) || text(child?.role?.value) === "img";
+    return child && says && !factsOf(child)?.hidden ? [child] : [];
   });
   if (depth > 50) return "none";
   // It holds no control of its own, so neither does what it holds.
