@@ -104,6 +104,28 @@ it.effect("Back in a web app reaches the page before at once, though no document
   }),
 );
 
+it.effect(
+  "an address of its own that a page moves to meanwhile is not where a navigation went",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.opened(agent("own"));
+      // The page holds it (it asks before leaving, say), and moves in its document.
+      r.core.knobs.instead = ({ method }) => {
+        if (method !== "Page.navigate") return undefined;
+        const page = r.core.page(handle);
+        page.history = [...page.history, "https://a.test/draft"];
+        page.index = page.history.length - 1;
+        r.core.emit({ type: "cdp", handle, method: "Page.navigatedWithinDocument", params: {} });
+        return Effect.succeed({ frameId: "main" });
+      };
+      expect(yield* through(going(r, handle, "https://b.test/"))).toEqual({
+        outcome: "stayed",
+        url: "https://a.test/draft",
+      });
+    }),
+);
+
 it.effect("navigation retries an attached page whose earlier setup failed", () =>
   Effect.gen(function* () {
     const r = yield* rig;
