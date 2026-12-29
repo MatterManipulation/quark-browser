@@ -301,49 +301,82 @@ export const WAIT_FOR = `function (text, gone, ms) {
     const timer = setTimeout(() => { observer.disconnect(); resolve(false); }, ms);
   });
 }`;
-/** Installs a quiet watcher in Browser's isolated world: tracks the latest
+/** Starts a quiet watcher in Browser's isolated world: tracks the latest
  * DOM mutation or scroll timestamp with no in-page setTimeout, so background
- * tabs are never throttled to 1,000 ms and no CDP evaluate sits open across waits. */
-export const WATCH_QUIET = `function () {
+ * tabs are never throttled to 1,000 ms and no CDP evaluate sits open across waits.
+ * What was changing without a break for a second before the action, begun
+ * `ago` ms ago (a clock, a ticker, an animation), is the page's own, and never
+ * waited for. */
+export const WATCH_QUIET = `function (ago) {
   const key = Symbol.for("browser.quiet");
-  const prev = window[key];
-  if (prev) prev.stop();
-  let last = performance.now();
-  let active = false;
+  if (window[key]) return window[key].start(ago);
+  // Since when each part of a node (its children, its text, one attribute)
+  // changes without a break, and when it last did. A second without one is
+  // a break: reading a huge page holds its scripts for most of that.
+  const beats = new WeakMap();
+  let began, last, active;
+  // When something last changed that had for a second.
+  let steadyAt = -Infinity;
+  // What this wait waits for: once quiet it came to rest, and starts over.
+  const waited = new Set();
   const busy = () => {
     last = performance.now();
     active = true;
   };
-  const observer = new MutationObserver(busy);
-  observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
-  // A page on screen scrolls by a key smoothly, a frame at a time: it is
-  // quiet once it stops, not while the scroll is still on its way.
-  addEventListener("scroll", busy, true);
+  const observer = new MutationObserver((records) => {
+    const now = performance.now();
+    // No action came for a minute: the page is let be.
+    if (now - began > 60000) return entry.stop();
+    let own = true;
+    for (const { target, type, attributeName } of records) {
+      if (!beats.has(target)) beats.set(target, new Map());
+      const parts = beats.get(target);
+      const part = attributeName ?? type;
+      let beat = parts.get(part);
+      if (!beat || now - beat.at >= 1000) parts.set(part, (beat = { from: now }));
+      beat.at = now;
+      if (now - beat.from >= 1000) steadyAt = now;
+      if (beat.from <= began - 1000) continue;
+      waited.add(beat);
+      own = false;
+    }
+    if (!own) busy();
+  });
   const entry = {
+    start(ago) {
+      last = performance.now();
+      began = last - ago;
+      active = false;
+      waited.clear();
+    },
     read(needMs, activeNeedMs) {
-      const idle = performance.now() - last;
-      const target = active ? activeNeedMs : needMs;
-      if (needMs < 0 || idle >= target) {
-        entry.stop();
-        return { done: needMs >= 0, idle, active };
-      }
-      return { done: false, idle, active };
+      const now = performance.now();
+      const idle = now - last;
+      const done = idle >= (active ? activeNeedMs : needMs);
+      if (done) for (const beat of waited) beat.at = -Infinity;
+      // It stays only on a page that changes by itself, to know that from what the next action does.
+      if (done && now - steadyAt > 1000) entry.stop();
+      return { done, idle, active };
     },
     stop() {
       observer.disconnect();
       removeEventListener("scroll", busy, true);
-      if (window[key] === entry) delete window[key];
+      delete window[key];
     },
   };
+  entry.start(ago);
+  observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  // A page on screen scrolls by a key smoothly, a frame at a time: it is
+  // quiet once it stops, not while the scroll is still on its way.
+  addEventListener("scroll", busy, true);
   window[key] = entry;
 }`;
 
-/** Reads the quiet watcher installed by WATCH_QUIET; disconnects it once
- * `idle >= (active ? activeNeedMs : needMs)`, or unconditionally when `needMs < 0`. */
+/** Reads the quiet watcher started by WATCH_QUIET: done once
+ * `idle >= (active ? activeNeedMs : needMs)`. */
 export const POLL_QUIET = `function (needMs, activeNeedMs) {
   const entry = window[Symbol.for("browser.quiet")];
-  const target = activeNeedMs ?? needMs;
-  return entry ? entry.read(needMs, target) : { done: needMs >= 0, idle: Math.max(0, needMs), active: false };
+  return entry ? entry.read(needMs, activeNeedMs ?? needMs) : { done: true, idle: needMs, active: false };
 }`;
 
 /** What a development build says draws the point (x, y) of the page's view:

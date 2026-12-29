@@ -94,19 +94,17 @@ test("the word at a field's caret is chosen whole, without the space after it, f
   expect([field.selectionStart, field.selectionEnd]).toEqual([4, 8]);
 });
 
+const watch = new Function(`return (${WATCH_QUIET})`)() as (ago: number) => void;
+const poll = new Function(`return (${POLL_QUIET})`)() as (
+  needMs: number,
+  activeNeedMs?: number,
+) => { done: boolean; idle: number; active: boolean };
+const watcher = () => (window as unknown as Record<symbol, unknown>)[Symbol.for("browser.quiet")];
+
 test("a page is quiet only once its scrolling stops: a key's smooth scroll is waited for, not answered mid-way", async () => {
   vi.useFakeTimers();
   try {
-    const watch = new Function(`return (${WATCH_QUIET})`)() as () => void;
-    const poll = new Function(`return (${POLL_QUIET})`)() as (
-      needMs: number,
-      activeNeedMs?: number,
-    ) => {
-      done: boolean;
-      idle: number;
-      active: boolean;
-    };
-    watch();
+    watch(0);
     // The page scrolls a frame at a time for 600 ms.
     for (let at = 0; at <= 600; at += 50) {
       window.dispatchEvent(new Event("scroll"));
@@ -119,12 +117,102 @@ test("a page is quiet only once its scrolling stops: a key's smooth scroll is wa
     await vi.advanceTimersByTimeAsync(75);
     expect(poll(60, 120)).toMatchObject({ done: true, active: true });
     // Once quiet, the watcher has disconnected itself cleanly.
-    expect((window as unknown as Record<symbol, unknown>)[Symbol.for("browser.quiet")]).toBe(
-      undefined,
-    );
+    expect(watcher()).toBe(undefined);
   } finally {
     vi.useRealTimers();
   }
+});
+
+/** Runs `check` on a page with a clock that ticks ten times a second. */
+const onTickingPage = async (check: (page: { clock: HTMLElement }) => Promise<void>) => {
+  vi.useFakeTimers();
+  document.body.innerHTML = `<p id="clock"></p><p id="out"></p><ul id="list"></ul>`;
+  const clock = document.getElementById("clock") as HTMLElement;
+  const ticking = setInterval(() => {
+    clock.textContent = String(performance.now());
+  }, 100);
+  try {
+    await check({ clock });
+  } finally {
+    clearInterval(ticking);
+    // The watcher lets a page be that no action comes to for a minute.
+    await vi.advanceTimersByTimeAsync(61_000);
+    document.body.append("last");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(watcher()).toBe(undefined);
+    vi.useRealTimers();
+  }
+};
+
+/** How long a wait for the page's quiet takes, 3 s at most, as Browser polls it. */
+const quietAfter = async (ago = 0) => {
+  watch(ago);
+  for (let ms = 0; ms < 3_000; ms += 20) {
+    if (poll(120).done) return ms;
+    await vi.advanceTimersByTimeAsync(20);
+  }
+  return 3_000;
+};
+
+/** `change` done `times` times, 90 ms apart. */
+const every90 = (times: number, change: (at: number) => void) => {
+  let at = 0;
+  const timer = setInterval(() => {
+    change(++at);
+    if (at === times) clearInterval(timer);
+  }, 90);
+};
+
+test("a clock that ticks all the time holds the first action only: later ones wait for what they changed, all of it", async () => {
+  await onTickingPage(async () => {
+    const out = document.getElementById("out") as HTMLElement;
+    const list = document.getElementById("list") as HTMLElement;
+    // Nothing tells yet that the first action didn't start the clock.
+    expect(await quietAfter()).toBe(3_000);
+    expect(await quietAfter()).toBe(120);
+    for (const run of [1, 2]) {
+      every90(6, (at) => {
+        out.textContent = `run ${run} step ${at}`;
+      });
+      expect(await quietAfter()).toBeGreaterThanOrEqual(6 * 90 + 120);
+      expect(out.textContent).toBe(`run ${run} step 6`);
+      // Longer than it takes to know a clock, and again right after: still the action's.
+      const before = list.children.length;
+      every90(20, () => list.append(document.createElement("li")));
+      expect(await quietAfter()).toBeGreaterThanOrEqual(20 * 90 + 120);
+      expect(list.children.length).toBe(before + 20);
+    }
+  });
+});
+
+test("only the part of an element that changes by itself is the page's own: what an action adds to it is waited for", async () => {
+  await onTickingPage(async ({ clock }) => {
+    const animating = setInterval(() => {
+      document.body.style.setProperty("--at", String(performance.now()));
+    }, 50);
+    await quietAfter();
+    expect(await quietAfter()).toBe(120);
+    const before = document.body.children.length;
+    every90(6, () => document.body.append(document.createElement("p")));
+    expect(await quietAfter()).toBeGreaterThanOrEqual(6 * 90 + 120);
+    expect(document.body.children.length).toBe(before + 6);
+    clearInterval(animating);
+    expect(clock.isConnected).toBe(true);
+  });
+});
+
+test("what an action started is its own however long its input took to land", async () => {
+  await onTickingPage(async () => {
+    const out = document.getElementById("out") as HTMLElement;
+    await quietAfter();
+    every90(25, (at) => {
+      out.textContent = `step ${at}`;
+    });
+    // The page answered the input only after 1.5 s of this.
+    await vi.advanceTimersByTimeAsync(1_500);
+    await quietAfter(1_500);
+    expect(out.textContent).toBe("step 25");
+  });
 });
 
 test("what covers a target is named by its words, else the words of the shadow component it is in, else its tag", () => {
