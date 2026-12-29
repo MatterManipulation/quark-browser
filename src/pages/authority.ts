@@ -96,10 +96,11 @@ export function needsOf(
 }
 
 /** Where a change by `agent` is asked about: the address it goes to, else the
- * one a page that hasn't come is on its way to, else the page's. */
+ * one a page that hasn't come is on its way to, else the page's, or the one
+ * that failed to load where no page came, which a reload asks for again. */
 export const whereOf = (record: PageRecord, intent: { readonly to?: string }) => ({
   profile: record.profile.id,
-  url: intent.to ?? record.pending ?? record.facts.url,
+  url: intent.to ?? record.pending ?? (record.facts.url || (record.facts.failed?.url ?? "")),
   driver: record.driver,
 });
 

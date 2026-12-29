@@ -320,6 +320,19 @@ it.effect("an agent's reload of a page that hasn't come needs what going there d
   }),
 );
 
+it.effect("an agent's reload of a page that failed to load needs what going there does", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    yield* r.pages.answer(PROFILE.id, "https://fail.test:443", "agents", false);
+    const handle = yield* r.pages.create({ profile: PROFILE, url: "https://fail.test/" });
+    yield* r.until(handle, (state) => state.failed !== undefined);
+    const own = agent("own");
+    const reload = r.calling(own, r.pages.navigate(handle, { kind: "reload" }, own));
+    expect(yield* through(codeOf(reload))).toBe("WEB_SITE_DENIED");
+    expect((yield* r.state(handle)).driver.kind).not.toBe("agent");
+  }),
+);
+
 it.effect("a reload of a page that hasn't come asks for it again", () =>
   Effect.gen(function* () {
     const r = yield* browserRig;
