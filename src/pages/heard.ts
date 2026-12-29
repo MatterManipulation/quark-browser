@@ -34,6 +34,10 @@ import { endChanges, endDrive, type PageRecord, type Surface } from "./surface.j
 
 /** New tabs one page may ask for in a stretch of time; past that it is refused. */
 const OPENS = { count: 5, perMs: 10_000 };
+/** A page that moved to another address in its document is read once it is
+ * done moving (one can at every step of a scroll), and again later: apps name
+ * what they show a moment after they move, and nothing says so. */
+const MOVED = { restMs: 250, namedMs: 1_000 };
 /** Downloads whose owner Browser keeps while they go. */
 const DOWNLOADS_HELD = 256;
 
@@ -133,7 +137,9 @@ const navigation = (
     yield* Ref.update(surface.mirror, newDocument);
     yield* change(surface, (record) => committed(record, event.url, event.document));
     yield* configure(inner, surface);
-    yield* Effect.forkIn(learn(inner, surface), surface.scope);
+    // Begun once Matter's state has come after this, with the page's new revision.
+    const learning = yield* Effect.forkIn(learn(inner, surface), surface.scope);
+    yield* FiberHandle.set(surface.learning, learning);
   });
 
 /** The person's own input in the page takes it over at once: a press, a tap
@@ -249,6 +255,19 @@ const devtools = (inner: Inner, surface: Surface, event: Extract<WebEvent, { typ
     // High-frequency events (network, console) update only `surface.mirror`;
     // `surface.record` is notified only when dialog, passkey, or fullscreen changes.
     yield* updateMirror(surface, (mirror) => mirrored(mirror, event.method, params, now));
+    // The page moved in the same document (its script's history, a fragment),
+    // which Matter commits nothing for and no load follows.
+    if (event.method === "Page.navigatedWithinDocument") {
+      const read = learn(inner, surface);
+      return yield* FiberHandle.run(
+        surface.learning,
+        Effect.sleep(MOVED.restMs).pipe(
+          Effect.andThen(read),
+          Effect.andThen(Effect.sleep(MOVED.namedMs)),
+          Effect.andThen(read),
+        ),
+      );
+    }
     if (!loadEnded(event.method)) return;
     // The main frame's load ended: its title and history are read, and only
     // then is it loaded, so whoever waits for the load reads its title.

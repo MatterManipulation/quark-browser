@@ -86,13 +86,14 @@ const start = (at: At, to: WebNavigation) =>
     goingFor: record.holder,
   })).pipe(Effect.andThen(send(at, to)));
 
-/** What a navigation sent from the document `before` became: the page it
- * reached, a download, or the page staying where it was. One the directives
+/** What a navigation sent from the page as `before` was became: the page it
+ * reached, another address in the same document (Back in a web app), a
+ * download, or the page staying where it was. One the directives
  * stopped on its way (a redirect, a window it opened) fails, saying where. */
 const outcome = (
   inner: Inner,
   surface: Surface,
-  before: string | undefined,
+  before: PageRecord,
   downloaded: Effect.Effect<string>,
 ) =>
   Effect.gen(function* () {
@@ -100,7 +101,11 @@ const outcome = (
     const first = yield* Effect.raceFirst(
       until(
         surface,
-        (record) => record.core?.document !== before || record.blocked !== undefined,
+        (record) =>
+          record.core?.document !== before.core?.document ||
+          record.blocked !== undefined ||
+          // Never while it is on its way elsewhere: the page may move meanwhile.
+          (!record.starting && record.facts.url !== before.facts.url),
       ).pipe(Effect.map((record) => ({ record }))),
       downloaded.pipe(Effect.map((name) => ({ name }))),
     ).pipe(Effect.timeoutOption(COMMIT_MS));
@@ -113,7 +118,7 @@ const outcome = (
         url: (yield* now).facts.url,
       } satisfies WebNavigated;
     const { record } = first.value;
-    if (record.blocked !== undefined && record.core?.document === before)
+    if (record.blocked !== undefined && record.core?.document === before.core?.document)
       return yield* stopped(inner, surface, record.blocked);
     // Its title is read before its load ends: the answer is the new page's.
     yield* until(surface, (each) => !each.facts.loading).pipe(Effect.timeoutOption(LOAD_MS));
@@ -143,7 +148,7 @@ export const navigate = (inner: Inner, handle: WebHandle, to: WebNavigation, act
           ]);
           return reached(record, mirror);
         }
-        return yield* outcome(inner, at.surface, at.record.core?.document, downloaded);
+        return yield* outcome(inner, at.surface, at.record, downloaded);
       }),
     ),
   );

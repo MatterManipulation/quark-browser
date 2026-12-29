@@ -133,6 +133,9 @@ export interface Surface {
   readonly settingUp: FiberHandle.FiberHandle;
   /** The person's navigation the page is carrying out: the latest alone. */
   readonly going: FiberHandle.FiberHandle;
+  /** The read of where the page is after it commits, or moves in its document:
+   * the latest alone, so an earlier one never puts back where it was. */
+  readonly learning: FiberHandle.FiberHandle;
   /** The cards of the page's own requests, by request. */
   readonly cards: FiberMap.FiberMap<string>;
   readonly happened: PubSub.PubSub<Happening>;
