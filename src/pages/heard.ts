@@ -10,12 +10,11 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FiberHandle from "effect/FiberHandle";
 import * as FiberMap from "effect/FiberMap";
-import * as FiberSet from "effect/FiberSet";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { loadSaid, heard as mirrored, newDocument, newGuest } from "../devtools/mirror.js";
+import { heard as mirrored, newDocument, newGuest } from "../devtools/mirror.js";
 import { whereabouts } from "../devtools/reads.js";
 import { menuOf } from "../menu.js";
 import { downloadBy, driverAfter } from "../policy.js";
@@ -72,7 +71,7 @@ const USABLE = { committedMs: 15_000, parsedMs: 3_000 };
 /** In `ms`, a page that still loads is `usable`, its title read first, as at a
  * load's end. One that has loaded by then is left as it is. */
 const usableIn = (inner: Inner, surface: Surface, ms: number) =>
-  FiberSet.run(
+  FiberHandle.run(
     surface.loads,
     Effect.gen(function* () {
       yield* Effect.sleep(ms);
@@ -90,7 +89,7 @@ const usableIn = (inner: Inner, surface: Surface, ms: number) =>
  * loads it again: it is set up, and goes back where the page was. */
 const coreSaid = (inner: Inner, surface: Surface, core: WebSurfaceState) =>
   Effect.gen(function* () {
-    const was = (yield* SubscriptionRef.get(surface.record)).core;
+    const { core: was, pending } = yield* SubscriptionRef.get(surface.record);
     const anew = core.attached && !was?.attached;
     const docChanged = !!was && was.document !== core.document;
     // Reset mirror and directives before publishing `core.attached: true` so a
@@ -119,7 +118,12 @@ const coreSaid = (inner: Inner, surface: Surface, core: WebSurfaceState) =>
       };
     });
     if (core.attached) yield* setUpIfNeeded(inner, surface);
-    else yield* FiberHandle.clear(surface.settingUp);
+    else {
+      yield* FiberHandle.clear(surface.settingUp);
+      yield* FiberHandle.clear(surface.loads);
+      // The next guest goes there once it is set up, never before.
+      if (pending) yield* FiberHandle.clear(surface.going);
+    }
   });
 
 const committed = (record: PageRecord, url: string, document: string | undefined): PageRecord => {
@@ -148,17 +152,18 @@ const navigation = (
   event: Extract<WebEvent, { type: "navigation" }>,
 ) =>
   Effect.gen(function* () {
-    if (event.phase !== "commit")
+    if (event.phase !== "commit") {
+      yield* FiberHandle.clear(surface.loads);
       return yield* change(surface, (record) => ({
         ...record,
         starting: true,
         facts: { ...record.facts, loading: true },
       }));
+    }
     yield* Ref.update(surface.mirror, newDocument);
     yield* change(surface, (record) => committed(record, event.url, event.document));
     yield* configure(inner, surface);
     yield* Effect.forkIn(learn(inner, surface), surface.scope);
-    yield* FiberSet.clear(surface.loads);
     yield* usableIn(inner, surface, USABLE.committedMs);
   });
 
@@ -254,9 +259,8 @@ const downloading = (inner: Inner, surface: Surface | undefined, download: CoreD
       // A navigation that turned out to be a download commits nothing: the
       // page stays as it was, and whoever waits on it hears what it became.
       yield* change(surface, ({ goingFor, ...record }) => ({
-        ...record,
+        ...(record.starting ? stays(record) : record),
         ...(goingFor && !first ? { goingFor } : {}),
-        ...(record.starting ? { starting: false, facts: { ...record.facts, loading: false } } : {}),
       }));
       if (first) yield* PubSub.publish(surface.happened, { kind: "download", name: download.name });
     }
@@ -275,15 +279,18 @@ const devtools = (inner: Inner, surface: Surface, event: Extract<WebEvent, { typ
     // High-frequency events (network, console) update only `surface.mirror`;
     // `surface.record` is notified only when dialog, passkey, or fullscreen changes.
     yield* updateMirror(surface, (mirror) => mirrored(mirror, event.method, params, now));
-    const mirror = yield* Ref.get(surface.mirror);
-    const said = loadSaid(mirror, event.method, params);
-    if (!said) return;
+    if (event.method === "Page.domContentEventFired")
+      return yield* usableIn(inner, surface, USABLE.parsedMs);
+    const { mainFrame, loaded } = yield* Ref.get(surface.mirror);
+    const stopped = event.method === "Page.frameStoppedLoading" && params?.frameId === mainFrame;
+    if (!stopped && event.method !== "Page.loadEventFired") return;
     const { starting, facts } = yield* SubscriptionRef.get(surface.record);
-    if (said === "parsed") return yield* usableIn(inner, surface, USABLE.parsedMs);
     // Where it was going came to nothing: the page it shows stays.
-    if (said === "stopped" && starting) return yield* change(surface, stays);
-    // Said right after the load event too, which it adds nothing to.
-    if (said === "stopped" && mirror.loaded) return;
+    if (stopped && starting) return yield* change(surface, stays);
+    // Said right after the load event too, which it adds nothing to; with none
+    // before it, the connection dropped midway.
+    if (stopped && loaded) return;
+    yield* FiberHandle.clear(surface.loads);
     // The main frame's load ended: its title and history are read, and only
     // then is it loaded, so whoever waits for the load reads its title.
     const { doc } = facts;
@@ -310,7 +317,8 @@ export const gone = (inner: Inner, surface: Surface) =>
     });
     yield* endDrive(surface);
     yield* FiberMap.clear(surface.cards);
-    yield* FiberHandle.clear(surface.settingUp);
+    for (const work of [surface.settingUp, surface.going, surface.loads])
+      yield* FiberHandle.clear(work);
   });
 
 /** The page an event of Matter's is about. */

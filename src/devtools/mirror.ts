@@ -128,23 +128,6 @@ export function withoutQuery(url: string): string {
 
 type Params = Readonly<Record<string, unknown>>;
 
-/** What a DevTools event says of the main frame's load: its document is
- * parsed, it loaded, or it stopped with no load event, as its connection
- * dropped midway or where it was going came to nothing. */
-export function loadSaid(
-  mirror: Mirror,
-  method: string,
-  params: Params | undefined,
-): "parsed" | "loaded" | "stopped" | undefined {
-  if (method === "Page.domContentEventFired") return "parsed";
-  if (method === "Page.loadEventFired") return "loaded";
-  return method === "Page.frameStoppedLoading" &&
-    mirror.mainFrame !== undefined &&
-    params?.frameId === mirror.mainFrame
-    ? "stopped"
-    : undefined;
-}
-
 const DIALOG_KINDS = ["alert", "confirm", "prompt", "beforeunload"] as const;
 
 /** What Browser's guards say through the console: Browser's own word, never a log. */

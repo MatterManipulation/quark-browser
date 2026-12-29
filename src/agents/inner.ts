@@ -48,8 +48,8 @@ export const who = (inner: Inner) =>
  * none of Browser's is open. A page another call is making, and a page on
  * its way, are waited on, and read or acted on once it has come, never as
  * its blank start. Once a window draws it, one whose server doesn't answer in
- * time fails, and goes on coming. A page `going` elsewhere is no matter to
- * what asks nothing of the page itself. */
+ * time fails, and goes on coming. What asks nothing of the page itself waits
+ * for none of that (`going`). */
 export const handleOf = Effect.fn(function* (
   inner: Inner,
   tab: string,
@@ -57,12 +57,13 @@ export const handleOf = Effect.fn(function* (
 ) {
   yield* inner.browser.windowFor(tab);
   const handle = yield* inner.browser.handleFor(tab);
+  if (going) return handle;
   const late = inner.browser
     .until(tab, (each) => pageOf(each)?.document !== undefined)
     .pipe(Effect.andThen(Effect.sleep(COMMIT_MS)), Effect.andThen(Effect.fail(new NotCome())));
   const come = inner.browser
     .arrived(tab)
-    .pipe(Effect.andThen(inner.browser.until(tab, (each) => going || !pageOf(each)?.starting)));
+    .pipe(Effect.andThen(inner.browser.until(tab, (each) => !pageOf(each)?.starting)));
   yield* Effect.raceFirst(come, late);
   return handle;
 });

@@ -95,10 +95,11 @@ export function needsOf(
   return siteNeeds(where, agent, answers, agents, "tool");
 }
 
-/** Where a change by `agent` is asked about: the address it goes to, else the page's. */
+/** Where a change by `agent` is asked about: the address it goes to, else the
+ * one a page that hasn't come is on its way to, else the page's. */
 export const whereOf = (record: PageRecord, intent: { readonly to?: string }) => ({
   profile: record.profile.id,
-  url: intent.to ?? record.facts.url,
+  url: intent.to ?? record.pending ?? record.facts.url,
   driver: record.driver,
 });
 

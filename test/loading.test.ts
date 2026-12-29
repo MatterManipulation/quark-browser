@@ -1,14 +1,16 @@
 // A page that goes on loading, and one whose server doesn't answer: when agents
 // read and act on it, what they are told, and what the person can still do.
 import { expect, it } from "@effect/vitest";
+import { WebFailed } from "@matter/sdk";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { pageOf } from "../src/tabs/state.js";
 import { browserRig } from "./browser-rig.js";
 import { LINK } from "./core.js";
-import { agent, click, codeOf, PERSON, type Rig, rig, through } from "./rig.js";
+import { agent, click, codeOf, PERSON, PROFILE, type Rig, rig, through } from "./rig.js";
 import { handleIn, open } from "./tools-rig.js";
 
 const own = agent("own");
@@ -25,6 +27,21 @@ const timed = <A, E, R>(work: Effect.Effect<A, E, R>) =>
       return { answer, ms: (yield* Clock.currentTimeMillis) - from };
     }),
   );
+
+/** Has the page's server at `url` stay silent until the test says how that ended. */
+const silent = (r: Pick<Rig, "core">, url: string) => {
+  const ended = Deferred.makeUnsafe<{ frameId: string; errorText?: string }>();
+  r.core.knobs.instead = ({ handle, method, params }) => {
+    if (method !== "Page.navigate" || params.url !== url) return undefined;
+    r.core.emit({ type: "navigation", handle, phase: "start", url });
+    return Deferred.await(ended);
+  };
+  return (errorText: string) => Deferred.succeed(ended, { frameId: "main", errorText });
+};
+
+/** Where the page was sent, in turn. */
+const wentTo = (r: Pick<Rig, "core">) =>
+  r.core.sent.filter(({ method }) => method === "Page.navigate").map(({ params }) => params.url);
 
 const going = (r: Rig, handle: string, url: string) =>
   r.calling(own, r.pages.navigate(handle, { kind: "url", url }, own));
@@ -102,6 +119,52 @@ it.effect("a navigation that brings no page leaves the one shown, loaded", () =>
   }),
 );
 
+it.effect("a new tab whose address brings no page is done loading", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const handle = yield* r.pages.create({ profile: PROFILE, url: "https://a.test/nothing" });
+    yield* r.until(handle, (state) => !state.loading && !state.starting);
+  }),
+);
+
+it.effect("a page says nothing more of itself while the next is on its way", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    // One that loaded, and one that goes on loading.
+    for (const url of ["https://b.test/", "https://b.test/picture"]) {
+      const handle = yield* r.pages.create({ profile: PROFILE, url });
+      yield* r.until(handle, (state) => state.url === url);
+      yield* TestClock.adjust("1 second");
+      yield* r.pages.go(handle, { kind: "url", url: SLOW }, PERSON);
+      yield* r.until(handle, (state) => state.starting === true);
+      const from = r.core.sent.length;
+      yield* TestClock.adjust("20 seconds");
+      yield* r.heard(handle);
+      expect(r.core.sent.slice(from)).toEqual([]);
+      expect((yield* r.state(handle)).usable).toBeUndefined();
+    }
+  }),
+);
+
+it.effect("a load that ends as it was to be read as it is reads the page once", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const handle = yield* r.pages.create({ profile: PROFILE, url: "https://a.test/picture" });
+    yield* r.until(handle, (state) => state.url !== "");
+    yield* TestClock.adjust("2900 millis");
+    const reads: string[] = [];
+    r.core.knobs.instead = ({ method }) => {
+      if (method !== "Page.getNavigationHistory") return undefined;
+      reads.push(method);
+      return Effect.sleep("1 second").pipe(Effect.as({ currentIndex: 0, entries: [] }));
+    };
+    r.core.emit({ type: "cdp", handle, method: "Page.loadEventFired", params: {} });
+    yield* TestClock.adjust("5 seconds");
+    yield* r.until(handle, (state) => !state.loading);
+    expect(reads).toHaveLength(1);
+  }),
+);
+
 it.effect("an action on a page still loading waits for none of that load", () =>
   Effect.gen(function* () {
     const r = yield* rig;
@@ -167,6 +230,8 @@ it.effect("an open whose server never answers keeps its tab, which can go elsewh
     const tab = (yield* r.browser.tabs)[0]?.id as string;
     expect(answer).toBe(`Opened tab ${tab}: its page is ${ON_ITS_WAY}`);
     expect(ms).toBeLessThan(15_500);
+    // Why it doesn't come is in its logs, which wait for no server.
+    expect((yield* timed(r.calling(own, r.tools.logs({ tab, kind: "network" })))).ms).toBe(0);
     const look = yield* timed(codeOf(r.calling(own, r.tools.snapshot({ tab }))));
     expect(look.answer).toBe("WEB_NOT_COME");
     expect(look.ms).toBeLessThan(15_500);
@@ -175,15 +240,116 @@ it.effect("an open whose server never answers keeps its tab, which can go elsewh
   }),
 );
 
-it.effect("the person leaves a new tab whose server never answers for another address", () =>
+it.effect("a new tab left for another address hears no more of the one it left", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const ends = silent(r, SLOW);
+    const handle = yield* r.pages.create({ profile: PROFILE, url: SLOW });
+    yield* r.until(handle, (state) => state.starting === true);
+    yield* r.pages.go(handle, { kind: "url", url: "https://b.test/" }, PERSON);
+    yield* r.until(handle, (state) => state.url === "https://b.test/" && !state.loading);
+    const enabled = () => r.core.sent.filter(({ method }) => method === "Page.enable").length;
+    const before = enabled();
+    yield* ends("net::ERR_CONNECTION_TIMED_OUT");
+    yield* r.heard(handle);
+    expect((yield* r.state(handle)).failed).toBeUndefined();
+    yield* r.calling(own, r.pages.snapshot(handle, {}, own));
+    expect(enabled()).toBe(before);
+  }),
+);
+
+it.effect(
+  "a page drawn anew before it came goes where it was last sent, and nowhere once stopped",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const elsewhere = "https://b.test/unanswered";
+      const handle = yield* r.pages.create({ profile: PROFILE, url: SLOW });
+      yield* r.until(handle, (state) => state.starting === true);
+      r.core.moved(handle);
+      yield* r.heard(handle);
+      yield* r.pages.go(handle, { kind: "url", url: elsewhere }, PERSON);
+      yield* r.heard(handle);
+      r.core.moved(handle);
+      // It goes there as it is set up, which its logs wait for.
+      yield* r.calling(own, r.pages.logs(handle, own, 0));
+      expect(wentTo(r)).toEqual([SLOW, SLOW, elsewhere, elsewhere]);
+      yield* r.pages.go(handle, { kind: "stop" }, PERSON);
+      yield* r.until(handle, (state) => !state.loading);
+      r.core.moved(handle);
+      yield* r.calling(own, r.pages.logs(handle, own, 0));
+      expect(wentTo(r)).toHaveLength(4);
+    }),
+);
+
+it.effect("a page drawn anew as it is sent off has its directives before it is sent again", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const applied = yield* Deferred.make<void>();
+    // Matter makes the guest anew, and only then refuses what was sent to the last.
+    r.core.knobs.instead = ({ handle, method }) => {
+      if (method !== "Page.navigate") return undefined;
+      r.core.knobs.instead = () => undefined;
+      r.core.knobs.configuring = Deferred.await(applied);
+      r.core.moved(handle);
+      return Effect.sleep("1 second").pipe(
+        Effect.andThen(
+          Effect.fail(new WebFailed({ reason: "WEB_STALE_REVISION", description: "Moved." })),
+        ),
+      );
+    };
+    const handle = yield* r.pages.create({ profile: PROFILE, url: "https://a.test/", agent: own });
+    yield* TestClock.adjust("2 seconds");
+    yield* r.heard(handle);
+    expect(wentTo(r)).toHaveLength(1);
+    yield* Deferred.succeed(applied, undefined);
+    yield* r.until(handle, (state) => state.url === "https://a.test/" && !state.loading);
+    expect(wentTo(r)).toHaveLength(2);
+  }),
+);
+
+it.effect("an agent's reload of a page that hasn't come needs what going there does", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    yield* r.pages.answer(PROFILE.id, "https://slow.test:443", "agents", false);
+    const handle = yield* r.pages.create({ profile: PROFILE, url: SLOW });
+    yield* r.until(handle, (state) => state.starting === true);
+    const reload = r.calling(own, r.pages.navigate(handle, { kind: "reload" }, own));
+    expect(yield* through(codeOf(reload))).toBe("WEB_SITE_DENIED");
+    expect(wentTo(r)).toEqual([SLOW]);
+  }),
+);
+
+it.effect("a reload of a page that hasn't come asks for it again", () =>
+  Effect.gen(function* () {
+    const r = yield* browserRig;
+    yield* through(r.calling(own, r.tools.open({ url: SLOW })));
+    const tab = (yield* r.browser.tabs)[0]?.id as string;
+    const reload = yield* timed(r.calling(own, r.tools.navigate({ tab, to: "reload" })));
+    expect(reload.answer).toBe(`The page is ${ON_ITS_WAY}`);
+    expect(reload.ms).toBeLessThan(15_500);
+    expect(wentTo(r)).toEqual([SLOW, SLOW]);
+  }),
+);
+
+it.effect("a page stopped at a site once its call was answered: the next snapshot says so", () =>
   Effect.gen(function* () {
     const r = yield* browserRig;
     const profile = (yield* r.browser.defaultProfile).id;
-    const id = yield* r.browser.open({ url: SLOW, profile, owner: { kind: "person" } });
-    yield* r.until(id, (tab) => pageOf(tab)?.starting === true);
-    yield* r.browser.go(id, "https://b.test/", PERSON);
-    const tab = yield* r.until(id, (each) => pageOf(each)?.url === "https://b.test/");
-    expect(tab.url).toBe("https://b.test/");
+    yield* r.pages.answer(profile, "https://denied.test:443", "agents", false);
+    const { tab } = yield* open(r, own);
+    // The tab that shows a page, and a new one.
+    yield* through(r.calling(own, r.tools.navigate({ tab, to: SLOW })));
+    const fresh = yield* open(r, own, SLOW);
+    for (const id of [tab, fresh.tab]) {
+      const handle = yield* handleIn(r, id);
+      r.core.page(handle).unanswered = undefined;
+      r.core.emit({ type: "blocked", handle, url: "https://denied.test/", by: "directive" });
+      yield* r.until(id, (each) => pageOf(each)?.blocked !== undefined);
+      expect(yield* through(r.calling(own, r.tools.snapshot({ tab: id })))).toContain(
+        `In tab ${id}, the page tried to go on to denied.test, which the person doesn't let agents work on, so it stopped.`,
+      );
+    }
   }),
 );
 
@@ -201,25 +367,47 @@ it.effect("the person takes a tab over while its agent's page is on its way: it 
   }),
 );
 
-it.effect("a load that fails after its agent was answered still says so on the page", () =>
+it.effect("a load that fails once its agent was answered, or the person took over, says so", () =>
   Effect.gen(function* () {
     const r = yield* rig;
-    const handle = yield* r.opened(own);
-    r.core.knobs.instead = ({ method, params }) => {
-      if (method !== "Page.navigate") return undefined;
-      r.core.emit({ type: "navigation", handle, phase: "start", url: String(params.url) });
-      return Effect.sleep("20 seconds").pipe(
-        Effect.as({ errorText: "net::ERR_CONNECTION_TIMED_OUT" }),
-      );
+    for (const takes of [false, true]) {
+      const handle = yield* r.opened(own);
+      const ends = silent(r, SLOW);
+      const navigating = yield* Effect.forkChild(Effect.result(going(r, handle, SLOW)));
+      yield* r.until(handle, (state) => state.starting === true);
+      if (takes) yield* r.pages.control(handle, "take");
+      yield* through(Fiber.join(navigating));
+      yield* ends("net::ERR_CONNECTION_TIMED_OUT");
+      yield* r.until(handle, (each) => each.failed !== undefined);
+      const state = yield* r.state(handle);
+      expect(state).toMatchObject({ failed: { url: SLOW }, loading: false });
+      expect(state.starting).toBeUndefined();
+    }
+  }),
+);
+
+it.effect("the person's address goes no further once an agent has the page", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const handle = yield* r.made();
+    const from = wentTo(r).length;
+    // The page moves on as the address is sent, and an agent takes it meanwhile.
+    r.core.knobs.sending = ({ method }) => {
+      if (method !== "Page.navigate") return;
+      r.core.knobs.sending = () => undefined;
+      const page = r.core.page(handle);
+      page.state = { ...page.state, revision: "moved" };
     };
-    expect((yield* through(going(r, handle, "https://b.test/"))).outcome).toBe("coming");
-    yield* TestClock.adjust("6 seconds");
-    yield* r.until(handle, (state) => state.failed !== undefined);
-    const { failed, loading, starting } = yield* r.state(handle);
-    expect({ failed, loading, starting }).toMatchObject({
-      failed: { url: "https://b.test/" },
-      loading: false,
-      starting: undefined,
-    });
+    yield* r.pages.go(handle, { kind: "url", url: "https://b.test/" }, PERSON);
+    r.core.emit({ type: "navigation", handle, phase: "start", url: "https://a.test/own" });
+    yield* r.until(handle, (state) => state.starting === true);
+    const acting = yield* Effect.forkChild(
+      Effect.result(r.calling(own, r.pages.act(handle, click(), own))),
+    );
+    yield* r.until(handle, (state) => state.driver.kind === "agent");
+    r.core.said(handle, {});
+    yield* TestClock.adjust("1 second");
+    expect(wentTo(r)).toHaveLength(from);
+    yield* Fiber.interrupt(acting);
   }),
 );

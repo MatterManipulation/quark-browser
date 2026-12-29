@@ -589,11 +589,13 @@ export const answerDialog = (link: Link, accept: boolean, text?: string) =>
   });
 
 /** Sends the page to `url`: Chromium's word when it failed at once (no such
- * host), which a navigation that became a download says too (`net::ERR_ABORTED`). */
+ * host), which a navigation that became a download says too (`net::ERR_ABORTED`).
+ * It names the main frame, which a guest that has shown no page yet says nowhere else. */
 export const goTo = (link: Link, url: string) =>
-  link
-    .send<{ errorText?: string }>("Page.navigate", { url })
-    .pipe(Effect.map(({ errorText }) => errorText));
+  link.send<{ frameId: string; errorText?: string }>("Page.navigate", { url }).pipe(
+    Effect.tap(({ frameId }) => link.remember((mirror) => ({ ...mirror, mainFrame: frameId }))),
+    Effect.map(({ errorText }) => errorText),
+  );
 
 export const stopLoading = (link: Link) => Effect.asVoid(link.send("Page.stopLoading"));
 

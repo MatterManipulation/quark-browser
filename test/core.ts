@@ -340,7 +340,7 @@ export function fakeCore() {
         method: "Page.frameStoppedLoading",
         params: { frameId: "main" },
       });
-      return { errorText: "net::ERR_ABORTED" };
+      return { frameId: "main", errorText: "net::ERR_ABORTED" };
     }
     // Its server sends it on to another site, which goes only where the directives let it.
     if (url.endsWith("/moved")) wander(handle, knobs.redirectsTo);
@@ -827,6 +827,7 @@ export function fakeCore() {
       page.url = "";
       page.history = [];
       page.index = -1;
+      page.unanswered = undefined;
       draw(handle);
     },
     /** Matter's word on the surface changes (its sound, its crash). */

@@ -78,11 +78,16 @@ const send = (at: At, to: WebNavigation) =>
 
 /** Starts a navigation for whom the page is held to: what it becomes (a
  * download, say) is theirs, as no input in the page started it. */
-const start = (at: At, to: WebNavigation) =>
-  change(at.surface, ({ blocked: _blocked, ...record }) => ({
+const start = (at: At, asked: WebNavigation) => {
+  const { pending } = at.record;
+  // A page that hasn't come has nothing to reload: it is asked for again.
+  const to = asked.kind === "reload" && pending ? { kind: "url" as const, url: pending } : asked;
+  return change(at.surface, ({ blocked: _blocked, ...record }) => ({
     ...record,
+    ...(record.pending && to.kind === "url" ? { pending: to.url } : {}),
     goingFor: record.holder,
   })).pipe(Effect.andThen(send(at, to)));
+};
 
 /** What a navigation sent from the document `before` became: the page it
  * reached, a download, or the page staying where it was, for now while its

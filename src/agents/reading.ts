@@ -8,6 +8,7 @@ import type { SnapshotInput } from "../inputs.js";
 import { sentence } from "../model.js";
 import type { Line } from "../outline.js";
 import type { AgentActor, WebSnapshot } from "../pages/model.js";
+import { stoppedAt } from "../policy.js";
 import {
   BUDGET,
   changes,
@@ -20,6 +21,7 @@ import {
   viewFrom,
   wholeTree,
 } from "../reading.js";
+import { pageOf } from "../tabs/state.js";
 import {
   current,
   handleOf,
@@ -149,6 +151,7 @@ const snapshotText = Effect.fn(function* (
 ) {
   const view = yield* inner.browser.tab(input.tab);
   const driver = view.driver;
+  const blocked = pageOf(yield* inner.browser.need(input.tab))?.blocked;
   const logs = logCounts(page);
   return [
     `${where(page)} (snapshot ${id}${changed ? `, changes since ${input.of}` : ""})`,
@@ -157,6 +160,8 @@ const snapshotText = Effect.fn(function* (
       : driver.kind === "person"
         ? ["The person drives this tab."]
         : []),
+    // Stopped after the call that sent it there had answered, maybe: said here.
+    ...(blocked ? [stoppedAt(blocked, input.tab).message] : []),
     ...(changed && !answer.lines.length ? ["Nothing changed."] : answer.lines),
     ...(answer.left ? [answer.left] : []),
     ...(page.frames.length ? [framesLine(page.frames)] : []),

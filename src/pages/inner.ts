@@ -222,6 +222,10 @@ const applyNow = (inner: Inner, surface: Surface) =>
 export const apply = (inner: Inner, surface: Surface) =>
   applyNow(inner, surface).pipe(Effect.forkIn(surface.scope), Effect.flatMap(Fiber.join));
 
+/** Browser's log hears what went wrong with a page, as `problem` names it. */
+const warned = (what: string) => (failure: unknown) =>
+  Effect.logWarning(what).pipe(Effect.annotateLogs({ problem: logged(failure) }));
+
 /** Keeps Matter's directives in step with the page and the person's answers,
  * as Browser's own work in the page's scope: whatever changed them (a Sites
  * answer, a takeover) may end first, and what follows still goes. */
@@ -230,11 +234,7 @@ export const configure = (inner: Inner, surface: Surface) =>
     const record = yield* SubscriptionRef.get(surface.record);
     if (!record.core?.attached) return;
     yield* applyNow(inner, surface).pipe(
-      Effect.catch((failure) =>
-        Effect.logWarning("A page's directives weren't set").pipe(
-          Effect.annotateLogs({ problem: logged(failure) }),
-        ),
-      ),
+      Effect.catch(warned("A page's directives weren't set")),
       Effect.forkIn(surface.scope),
     );
   });
@@ -256,42 +256,19 @@ const SETUP_RETRIES = 4;
 const isStaleRevision = (failure: LinkFailure) =>
   failure._tag === "WEB_FAILED" && failure.reason === "WEB_STALE_REVISION";
 
-/** Sets up the guest a window draws now, once, before anything else reaches
- * it: Matter's directives, the DevTools domains, the theme, and where the
- * page was meant to go. Browser's own, never the call's that saw it drawn. */
-const setUp = (inner: Inner, surface: Surface, revision: string) => {
-  const attempt = (expected: string): Effect.Effect<void, LinkFailure> =>
-    Effect.gen(function* () {
-      const link = linkTo(inner, surface, Effect.succeed(expected), Effect.fail);
-      const { pending, size, fit } = yield* SubscriptionRef.get(surface.record);
-      const known = yield* Ref.get(inner.identity);
-      // Directives, DevTools domains, init scripts, and any custom page size run
-      // in one batch before the first navigation starts.
-      const identity = yield* enable(link, known, [
-        apply(inner, surface),
-        ...(typeof size === "object" ? [emulate(link, size, fit)] : []),
-      ]);
-      if (!known && identity) yield* Ref.set(inner.identity, identity);
-      if (size === "unsure") yield* change(surface, (record) => laidOutAt(record, undefined));
-      // Ready before it goes there, which can take its server any time: Stop
-      // and another address reach a page that hasn't come yet.
-      yield* change(surface, (record) => ({ ...record, setup: { state: "ready" } }));
-      // Kept until the page commits there or fails to: a guest drawn anew
-      // before then (a window restoring, the place that asks moving) is set up
-      // again and goes there, never left blank and loading.
-      if (pending) {
-        const error = yield* goTo(link, pending);
-        if (error) {
-          yield* change(surface, ({ pending: _pending, ...record }) => record);
-          yield* loadFailed(surface, pending, error);
-        }
-      }
-    });
-
-  return Effect.gen(function* () {
-    let expected = (yield* SubscriptionRef.get(surface.record)).core?.revision ?? revision;
+/** Runs `work` on the guest drawn now, and again when Matter moved its
+ * revision meanwhile: nothing more once the guest went. */
+const onGuest = (
+  inner: Inner,
+  surface: Surface,
+  work: (link: Link) => Effect.Effect<void, LinkFailure>,
+) =>
+  Effect.gen(function* () {
+    let expected = (yield* SubscriptionRef.get(surface.record)).core?.revision ?? "";
     for (let tries = 0; ; tries += 1) {
-      const result = yield* Effect.result(attempt(expected));
+      const result = yield* Effect.result(
+        work(linkTo(inner, surface, Effect.succeed(expected), Effect.fail)),
+      );
       if (result._tag === "Success") return;
       if (!isStaleRevision(result.failure) || tries >= SETUP_RETRIES) {
         return yield* Effect.fail(result.failure);
@@ -304,42 +281,68 @@ const setUp = (inner: Inner, surface: Surface, revision: string) => {
       if (!next.value.core?.attached) return;
       expected = next.value.core.revision;
     }
-  }).pipe(
+  });
+
+/** Takes a page that hasn't come where it was meant to go, as its navigation
+ * under way: Stop and another address end it, and a load that fails shows on
+ * the page. */
+const goToPending = (inner: Inner, surface: Surface, url: string) =>
+  onGuest(inner, surface, (link) =>
+    goTo(link, url).pipe(
+      Effect.flatMap((error) => (error ? loadFailed(surface, url, error) : Effect.void)),
+    ),
+  ).pipe(Effect.catch(warned("A page didn't go where it was meant to")));
+
+/** Sets up the guest a window draws now, once, before anything else reaches
+ * it: Matter's directives, the DevTools domains, the theme; then the page goes
+ * where it was meant to. Browser's own, never the call's that saw it drawn. */
+const setUp = (inner: Inner, surface: Surface) =>
+  onGuest(inner, surface, (link) =>
+    Effect.gen(function* () {
+      const { pending, size, fit } = yield* SubscriptionRef.get(surface.record);
+      const known = yield* Ref.get(inner.identity);
+      // Directives, DevTools domains, init scripts, and any custom page size run
+      // in one batch before the first navigation starts.
+      const identity = yield* enable(link, known, [
+        apply(inner, surface),
+        ...(typeof size === "object" ? [emulate(link, size, fit)] : []),
+      ]);
+      if (!known && identity) yield* Ref.set(inner.identity, identity);
+      if (size === "unsure") yield* change(surface, (record) => laidOutAt(record, undefined));
+      // Sent before the page is ready, so what waits for that (Stop, another address) ends it.
+      if (pending) yield* FiberHandle.run(surface.going, goToPending(inner, surface, pending));
+      yield* change(surface, (record) => ({ ...record, setup: { state: "ready" } }));
+    }),
+  ).pipe(
     Effect.catch((failure) =>
-      Effect.logWarning("A page wasn't set up").pipe(
-        Effect.annotateLogs({ problem: logged(failure) }),
-        Effect.andThen(
-          change(surface, (record) => ({ ...record, setup: { state: "failed", failure } })),
-        ),
+      Effect.andThen(
+        warned("A page wasn't set up")(failure),
+        change(surface, (record) => ({ ...record, setup: { state: "failed", failure } })),
       ),
     ),
   );
-};
 
 /** Starts the set-up of the page's guest when it has one that isn't set up
  * and none is under way: a set-up that failed is tried again by whoever
  * needs the page next. */
 export const setUpIfNeeded = (inner: Inner, surface: Surface) =>
   SubscriptionRef.modify(surface.record, (record) => {
-    const revision = record.core?.attached ? record.core.revision : undefined;
     const due =
-      revision !== undefined && record.setup.state !== "running" && record.setup.state !== "ready";
-    if (!due) return [Option.none<string>(), record] as const;
+      !!record.core?.attached && record.setup.state !== "running" && record.setup.state !== "ready";
+    if (!due) return [false, record] as const;
     const { dialog: _dialog, ...rest } = record;
     return [
-      Option.some(revision),
+      true,
       { ...rest, setup: { state: "running" as const }, passkey: false, fullscreen: false },
     ] as const;
   }).pipe(
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.void,
-        onSome: (revision) =>
-          Ref.update(surface.mirror, newDocument).pipe(
-            Effect.andThen(FiberHandle.run(surface.settingUp, setUp(inner, surface, revision))),
+    Effect.flatMap((due) =>
+      due
+        ? Ref.update(surface.mirror, newDocument).pipe(
+            Effect.andThen(FiberHandle.run(surface.settingUp, setUp(inner, surface))),
             Effect.asVoid,
-          ),
-      }),
+          )
+        : Effect.void,
     ),
   );
 
