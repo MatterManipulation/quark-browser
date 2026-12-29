@@ -5,18 +5,20 @@ import { Call } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import type { Browser } from "../browser.js";
-import { NoCaller, RefUnknown } from "../failures.js";
+import { NoCaller, NotCome, RefUnknown } from "../failures.js";
 import { agentName } from "../model.js";
 import type { AgentActor } from "../pages/model.js";
+import { COMMIT_MS } from "../pages/navigating.js";
+import { coming } from "../pages/surface.js";
 import { stoppedAt } from "../policy.js";
 import { naming, nodeNamed, type PageRefs } from "../reading.js";
 import { pageOf } from "../tabs/state.js";
 import { afterRead, pageKey, type Reading, type Reads, withReading } from "./reads.js";
 
-/** How long a call waits for a page to finish loading before reading it as
- * it is: many pages never do. Never a failure: the call's own deadline and
- * cancellation bound every other wait. */
-export const LOAD_WAIT_MS = 15_000;
+/** The most a call waits for a page to load, or to be `usable`, before reading
+ * it as it is: a little past the longest that takes, so its title is read.
+ * Never a failure. */
+export const LOAD_WAIT_MS = 16_000;
 
 export interface Inner {
   readonly browser: typeof Browser.Service;
@@ -44,12 +46,24 @@ export const who = (inner: Inner) =>
 
 /** The tab's page for an agent's call, a window opened to draw it when
  * none of Browser's is open. A page another call is making, and a page on
- * its way, are waited on for as long as the call goes on, and read or
- * acted on once it has come, never as its blank start. */
-export const handleOf = Effect.fn(function* (inner: Inner, tab: string) {
+ * its way, are waited on, and read or acted on once it has come, never as
+ * its blank start. Once a window draws it, one whose server doesn't answer in
+ * time fails, and goes on coming. A page `going` elsewhere is no matter to
+ * what asks nothing of the page itself. */
+export const handleOf = Effect.fn(function* (
+  inner: Inner,
+  tab: string,
+  { going = false }: { going?: boolean } = {},
+) {
   yield* inner.browser.windowFor(tab);
   const handle = yield* inner.browser.handleFor(tab);
-  yield* inner.browser.arrived(tab);
+  const late = inner.browser
+    .until(tab, (each) => pageOf(each)?.document !== undefined)
+    .pipe(Effect.andThen(Effect.sleep(COMMIT_MS)), Effect.andThen(Effect.fail(new NotCome())));
+  const come = inner.browser
+    .arrived(tab)
+    .pipe(Effect.andThen(inner.browser.until(tab, (each) => going || !pageOf(each)?.starting)));
+  yield* Effect.raceFirst(come, late);
   return handle;
 });
 
@@ -61,11 +75,13 @@ export const stoppedIn = Effect.fn(function* (inner: Inner, tab: string) {
   if (blocked) return yield* stoppedAt(blocked, tab);
 });
 
-/** Until the page is done loading, LOAD_WAIT_MS at most: one that keeps
- * loading is read as it is. */
+/** Until the page is done loading or usable, LOAD_WAIT_MS at most. */
 export const loaded = (inner: Inner, tab: string) =>
   inner.browser
-    .until(tab, (each) => each.page.state !== "waking" && !(pageOf(each)?.loading ?? false))
+    .until(tab, (each) => {
+      const page = pageOf(each);
+      return each.page.state !== "waking" && !(page && coming(page));
+    })
     .pipe(Effect.timeoutOption(LOAD_WAIT_MS), Effect.asVoid);
 
 /** The tab's reading of the document it shows now, for its refs: none

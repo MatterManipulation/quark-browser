@@ -65,8 +65,10 @@ export interface Mirror {
   readonly prompted?: { message: string; defaultText?: string };
   /** The window of its own the page opened last (a sign-in, say). */
   readonly opened?: { url: string };
-  /** The main frame's DevTools id in the document shown, once read. */
+  /** The main frame's DevTools id, once heard or read: its guest's, whatever document it shows. */
   readonly mainFrame?: string;
+  /** The document shown said it loaded. */
+  readonly loaded?: true;
   /** Browser's isolated world in the document shown, once made. */
   readonly world?: number;
   /** The accessibility domain is on for the document shown. */
@@ -97,6 +99,7 @@ export const newDocument = (mirror: Mirror): Mirror => ({
   passkey: false,
   fullscreen: false,
   accessibility: mirror.accessibility,
+  ...(mirror.mainFrame ? { mainFrame: mirror.mainFrame } : {}),
   ...(mirror.white ? { white: mirror.white } : {}),
   ...(mirror.guards ? { guards: true as const } : {}),
 });
@@ -104,7 +107,7 @@ export const newDocument = (mirror: Mirror): Mirror => ({
 /** A new guest keeps nothing Browser set up in the last: its white script,
  * guards, and Accessibility domain are gone too. */
 export const newGuest = (mirror: Mirror): Mirror => {
-  const { white: _white, guards: _guards, ...rest } = newDocument(mirror);
+  const { white: _white, guards: _guards, mainFrame: _mainFrame, ...rest } = newDocument(mirror);
   return { ...rest, accessibility: false };
 };
 
@@ -123,10 +126,25 @@ export function withoutQuery(url: string): string {
   }
 }
 
-/** Whether a DevTools event says the main frame's load ended. */
-export const loadEnded = (method: string) => method === "Page.loadEventFired";
-
 type Params = Readonly<Record<string, unknown>>;
+
+/** What a DevTools event says of the main frame's load: its document is
+ * parsed, it loaded, or it stopped with no load event, as its connection
+ * dropped midway or where it was going came to nothing. */
+export function loadSaid(
+  mirror: Mirror,
+  method: string,
+  params: Params | undefined,
+): "parsed" | "loaded" | "stopped" | undefined {
+  if (method === "Page.domContentEventFired") return "parsed";
+  if (method === "Page.loadEventFired") return "loaded";
+  return method === "Page.frameStoppedLoading" &&
+    mirror.mainFrame !== undefined &&
+    params?.frameId === mirror.mainFrame
+    ? "stopped"
+    : undefined;
+}
+
 const DIALOG_KINDS = ["alert", "confirm", "prompt", "beforeunload"] as const;
 
 /** What Browser's guards say through the console: Browser's own word, never a log. */
@@ -297,6 +315,14 @@ export function heard(
       const { dialog: _dialog, ...rest } = mirror;
       return rest;
     }
+    case "Page.frameNavigated": {
+      const frame = p.frame as { id?: unknown; parentId?: unknown } | undefined;
+      return typeof frame?.id === "string" && !frame.parentId && frame.id !== mirror.mainFrame
+        ? { ...mirror, mainFrame: frame.id }
+        : mirror;
+    }
+    case "Page.loadEventFired":
+      return { ...mirror, loaded: true };
     case "Page.windowOpen": {
       // A window with features of its own is a popup the page keeps (a
       // sign-in, say); a link's new tab comes to Browser as a tab of its own.

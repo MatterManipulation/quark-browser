@@ -11,6 +11,7 @@ import type {
   WebNetworkEntry,
   WebSnapshot,
 } from "../pages/model.js";
+import { COMMIT_MS } from "../pages/navigating.js";
 import { clip } from "../reading.js";
 import type { TabView } from "../view.js";
 
@@ -33,13 +34,19 @@ export const PAST: Record<ActInput["action"], string> = {
 /** How far a scroll goes, in the page's pixels. */
 const SCROLL_STEP = 600;
 
-/** A dialog waiting, said as an agent's next step. */
+/** Said of a page whose server hasn't answered yet. */
+export const ON_ITS_WAY = `still on its way: its server hasn't answered within ${COMMIT_MS / 1_000} s. It goes on loading, and a snapshot waits for it again.`;
+
+/** What the tab waits on: a dialog, said as an agent's next step, or a page
+ * that goes on loading. */
 export const waiting = (view: TabView): string[] =>
   view.dialog
     ? [
         `${an(view.dialog.kind)} dialog waits: "${clip(view.dialog.message, 300)}". Answer it with dialog.`,
       ]
-    : [];
+    : view.state.state === "loading"
+      ? ["The page is still loading: more may come."]
+      : [];
 
 /** A dialog's kind with its article: "An alert", "A confirm". */
 export const an = (kind: string) => `${/^[aeiou]/.test(kind) ? "An" : "A"} ${kind}`;

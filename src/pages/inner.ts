@@ -32,6 +32,7 @@ import {
   type PageRecord,
   type Surface,
   stateOf,
+  stays,
   until,
 } from "./surface.js";
 
@@ -243,10 +244,10 @@ export const configure = (inner: Inner, surface: Surface) =>
 export const loadFailed = (surface: Surface, url: string, description: string) =>
   description === "net::ERR_ABORTED"
     ? Effect.void
-    : change(surface, (record) => ({
-        ...record,
-        facts: { ...record.facts, loading: false, failed: { code: 0, description, url } },
-      }));
+    : change(surface, (record) => {
+        const { facts, ...rest } = stays(record);
+        return { ...rest, facts: { ...facts, failed: { code: 0, description, url } } };
+      });
 
 /** How many times guest setup retries if Matter moves the guest's revision while
  * setup is in flight (e.g. Electron's initial about:blank did-navigate right after attach). */
@@ -272,6 +273,9 @@ const setUp = (inner: Inner, surface: Surface, revision: string) => {
       ]);
       if (!known && identity) yield* Ref.set(inner.identity, identity);
       if (size === "unsure") yield* change(surface, (record) => laidOutAt(record, undefined));
+      // Ready before it goes there, which can take its server any time: Stop
+      // and another address reach a page that hasn't come yet.
+      yield* change(surface, (record) => ({ ...record, setup: { state: "ready" } }));
       // Kept until the page commits there or fails to: a guest drawn anew
       // before then (a window restoring, the place that asks moving) is set up
       // again and goes there, never left blank and loading.
@@ -282,7 +286,6 @@ const setUp = (inner: Inner, surface: Surface, revision: string) => {
           yield* loadFailed(surface, pending, error);
         }
       }
-      yield* change(surface, (record) => ({ ...record, setup: { state: "ready" } }));
     });
 
   return Effect.gen(function* () {

@@ -47,6 +47,8 @@ export interface Facts {
   readonly url: string;
   readonly title: string;
   readonly loading: boolean;
+  /** It still loads, and has for long enough to be read and acted on as it is (`usableIn`). */
+  readonly usable?: true;
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
   readonly favicon?: string;
@@ -131,8 +133,10 @@ export interface Surface {
   readonly changes: FiberSet.FiberSet;
   /** The set-up of the guest drawn now. */
   readonly settingUp: FiberHandle.FiberHandle;
-  /** The person's navigation the page is carrying out: the latest alone. */
+  /** The person's or an agent's navigation the page is carrying out: the latest alone. */
   readonly going: FiberHandle.FiberHandle;
+  /** What makes the document shown `usable` while it goes on loading. */
+  readonly loads: FiberSet.FiberSet;
   /** The cards of the page's own requests, by request. */
   readonly cards: FiberMap.FiberMap<string>;
   readonly happened: PubSub.PubSub<Happening>;
@@ -151,6 +155,16 @@ export const laidOutAt = (record: PageRecord, size: PageSize | undefined): PageR
   const { size: _size, ...rest } = record;
   return size ? { ...rest, size } : rest;
 };
+
+/** Whether a page is still to come: it loads, and isn't `usable` yet. */
+export const coming = (page: Pick<Facts, "loading" | "usable">) => page.loading && !page.usable;
+
+/** The page once nothing comes in its place. */
+export const stays = (record: PageRecord): PageRecord => ({
+  ...record,
+  starting: false,
+  facts: { ...record.facts, loading: false },
+});
 
 /** The record once `holds` is true of it. */
 export const until = (surface: Surface, holds: (record: PageRecord) => boolean) =>
@@ -228,6 +242,8 @@ export function stateOf(record: PageRecord, denied: (url: string) => boolean): P
     title: facts.title,
     ...(facts.favicon ? { favicon: facts.favicon } : {}),
     loading: facts.loading,
+    ...(facts.usable ? { usable: true as const } : {}),
+    ...(record.starting ? { starting: true as const } : {}),
     canGoBack: facts.canGoBack,
     canGoForward: facts.canGoForward,
     zoom: core?.zoom ?? 1,
