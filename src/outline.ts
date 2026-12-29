@@ -347,7 +347,9 @@ const wordsUnder = (byId: Reading["byId"], id: string): string => {
  * clicks (DOMSnapshot's isClickable), its role says nothing, it holds no
  * control of its own (that control is what's acted on), and it holds words
  * to name it by. A wrapper listening for its children's clicks fails the
- * third test; a bare box with no words, the fourth.
+ * third test; a bare box with no words, the fourth. One that holds others
+ * like it (a board and its cards, a card and its star) is one to act on, and
+ * so is each of them that says something of its own.
  */
 const rolelessClickable = (
   byId: Reading["byId"],
@@ -360,6 +362,16 @@ const rolelessClickable = (
   ROLELESS.has(role) &&
   !(node.childIds ?? []).some((child) => holdsControl(byId, child)) &&
   wordsUnder(byId, node.nodeId).length > 0;
+
+/** Whether a node holds an element ROLELESS_CLICKABLE makes one to act on. */
+const holdsClickable = (reading: Reading, node: AxNode, depth = 0): boolean =>
+  depth < 50 &&
+  (node.childIds ?? []).some((id) => {
+    const child = reading.byId.get(id);
+    return (
+      !!child && (aboutOf(reading, child).roleless || holdsClickable(reading, child, depth + 1))
+    );
+  });
 
 /** The lines a run of words and links comes to. */
 const linesOfRun = (done: Run): Line[] => {
@@ -571,6 +583,8 @@ const line = (
   const { options, runs, byId } = reading;
   const { role, name, roleless, actionable, properties } = about;
   const { box, offscreen } = placeOf(reading, node);
+  // A wrapper inside another round the same words: the outer one says it.
+  if (roleless && name === said) return { depth, saying: said };
   // Out of view, with what it holds.
   if (offscreen && options.onlyViewport) {
     reading.leftOut.offscreen += 1;
@@ -612,7 +626,8 @@ const line = (
   flush(reading);
   add(reading, written);
   // A field says all it holds, and a role-less clickable's words are its name.
-  if (FIELDS.has(role) || DATES.has(role) || roleless) return undefined;
+  if (FIELDS.has(role) || DATES.has(role)) return undefined;
+  if (roleless && !holdsClickable(reading, node)) return undefined;
   return { depth: depth + 1, saying: name || said };
 };
 
