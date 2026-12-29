@@ -263,7 +263,8 @@ const waitQuiet = (
         Effect.catch(() => Effect.succeed(undefined)),
       );
       if (!sample) return { kind: "failed" as const };
-      if (sample.done) return { kind: "quiet" as const, done: true };
+      // Where the page goes on changing by itself, more may come of the action too.
+      if (sample.done) return { kind: "quiet" as const, done: !sample.steady };
       if (t >= deadline) break;
       if (sample.active) needMs = SETTLE.quietMs;
       sleepMs = Math.max(25, Math.ceil(needMs - sample.idle));

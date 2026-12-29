@@ -98,7 +98,7 @@ const watch = new Function(`return (${WATCH_QUIET})`)() as (ago: number) => void
 const poll = new Function(`return (${POLL_QUIET})`)() as (
   needMs: number,
   activeNeedMs?: number,
-) => { done: boolean; idle: number; active: boolean };
+) => { done: boolean; idle: number; active: boolean; steady: boolean };
 const watcher = () => (window as unknown as Record<symbol, unknown>)[Symbol.for("browser.quiet")];
 
 test("a page is quiet only once its scrolling stops: a key's smooth scroll is waited for, not answered mid-way", async () => {
@@ -124,7 +124,9 @@ test("a page is quiet only once its scrolling stops: a key's smooth scroll is wa
 });
 
 /** Runs `check` on a page with a clock that ticks ten times a second. */
-const onTickingPage = async (check: (page: { clock: HTMLElement }) => Promise<void>) => {
+const onTickingPage = async (
+  check: (page: { clock: HTMLElement; stop: () => void }) => Promise<void>,
+) => {
   vi.useFakeTimers();
   document.body.innerHTML = `<p id="clock"></p><p id="out"></p><ul id="list"></ul>`;
   const clock = document.getElementById("clock") as HTMLElement;
@@ -132,7 +134,7 @@ const onTickingPage = async (check: (page: { clock: HTMLElement }) => Promise<vo
     clock.textContent = String(performance.now());
   }, 100);
   try {
-    await check({ clock });
+    await check({ clock, stop: () => clearInterval(ticking) });
   } finally {
     clearInterval(ticking);
     // The watcher lets a page be that no action comes to for a minute.
@@ -144,11 +146,16 @@ const onTickingPage = async (check: (page: { clock: HTMLElement }) => Promise<vo
   }
 };
 
+/** Whether the last wait ended with the page still changing by itself. */
+let steady = false;
+
 /** How long a wait for the page's quiet takes, 3 s at most, as Browser polls it. */
 const quietAfter = async (ago = 0) => {
   watch(ago);
   for (let ms = 0; ms < 3_000; ms += 20) {
-    if (poll(120).done) return ms;
+    const sample = poll(120);
+    steady = sample.steady;
+    if (sample.done) return ms;
     await vi.advanceTimersByTimeAsync(20);
   }
   return 3_000;
@@ -358,4 +365,26 @@ test("PREPARE_ACT checks coverage, disabled, file picker, and landing in one tur
   expect(prepare.call(off, null, false, true, "press")).toBe("ok");
   expect(prepare.call(lbl, null, true, true, "press")).toBe("file-picker");
   expect(prepare.call(lbl, null, true, false, "press")).toBe("ok");
+});
+
+test("a wait that ends while the page goes on changing by itself says so; one on a page come to rest doesn't", async () => {
+  await onTickingPage(async ({ stop }) => {
+    await quietAfter();
+    expect(await quietAfter()).toBe(120);
+    expect(steady).toBe(true);
+    // Typing's shorter wait can end between two ticks: the clock still goes on.
+    watch(0);
+    await vi.advanceTimersByTimeAsync(80);
+    expect(poll(60, 120)).toMatchObject({ done: true, steady: true });
+    stop();
+    await vi.advanceTimersByTimeAsync(200);
+    // What an action changed for long, and is done with, isn't the page's own.
+    const out = document.getElementById("out") as HTMLElement;
+    every90(20, (at) => {
+      out.textContent = `step ${at}`;
+    });
+    expect(await quietAfter()).toBeLessThan(3_000);
+    expect(out.textContent).toBe("step 20");
+    expect(steady).toBe(false);
+  });
 });

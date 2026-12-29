@@ -356,7 +356,7 @@ export const WATCH_QUIET = `function (ago) {
       if (done) for (const beat of waited) beat.at = -Infinity;
       // It stays only on a page that changes by itself, to know that from what the next action does.
       if (done && now - steadyAt > 1000) entry.stop();
-      return { done, idle, active };
+      return { done, idle, active, steady: now - steadyAt < activeNeedMs };
     },
     stop() {
       observer.disconnect();
@@ -373,10 +373,11 @@ export const WATCH_QUIET = `function (ago) {
 }`;
 
 /** Reads the quiet watcher started by WATCH_QUIET: done once
- * `idle >= (active ? activeNeedMs : needMs)`. */
+ * `idle >= (active ? activeNeedMs : needMs)`, and `steady` while the page's
+ * own changes, not waited for, go on. */
 export const POLL_QUIET = `function (needMs, activeNeedMs) {
   const entry = window[Symbol.for("browser.quiet")];
-  return entry ? entry.read(needMs, activeNeedMs ?? needMs) : { done: true, idle: needMs, active: false };
+  return entry ? entry.read(needMs, activeNeedMs ?? needMs) : { done: true, idle: needMs, active: false, steady: false };
 }`;
 
 /** What a development build says draws the point (x, y) of the page's view:

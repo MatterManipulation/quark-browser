@@ -257,6 +257,8 @@ export interface QuietSample {
   readonly done: boolean;
   readonly idle: number;
   readonly active: boolean;
+  /** The page still changes by itself, which is not waited for. */
+  readonly steady: boolean;
 }
 
 /** Starts watching DOM mutations and scroll in Browser's isolated world, for
@@ -277,8 +279,13 @@ export const pollQuiet = (link: Link, needMs: number, activeNeedMs = needMs) =>
     Effect.map(
       (sample): QuietSample =>
         sample && typeof sample.done === "boolean" && typeof sample.idle === "number"
-          ? { done: sample.done, idle: sample.idle, active: sample.active === true }
-          : { done: true, idle: needMs, active: false },
+          ? {
+              done: sample.done,
+              idle: sample.idle,
+              active: sample.active === true,
+              steady: sample.steady === true,
+            }
+          : { done: true, idle: needMs, active: false, steady: false },
     ),
   );
 

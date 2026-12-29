@@ -355,3 +355,22 @@ it.effect(
       ).toMatch(/^Scrolled to 4200 px from the page's top \(snapshot s\d+\)\.$/);
     }),
 );
+
+it.effect(
+  "an answer that didn't wait for the page's own changes says the page was still busy; a quiet page's doesn't",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* browserRig;
+      const { tab } = yield* open(r, own);
+      const busy = "The page was still busy: more may change.";
+      const hover = through(r.calling(own, r.tools.act({ tab, action: "hover", ref: "e1" })));
+      expect(yield* hover).not.toContain(busy);
+      r.core.knobs.instead = ({ method, params }) =>
+        method === "Runtime.evaluate" && /function \(needMs/.test(String(params.expression))
+          ? Effect.succeed({
+              result: { value: { done: true, idle: 120, active: false, steady: true } },
+            })
+          : undefined;
+      expect(yield* hover).toContain(busy);
+    }),
+);
