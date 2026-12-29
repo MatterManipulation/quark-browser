@@ -188,7 +188,29 @@ test("a board and a card that take clicks are each one to act on, and so is what
     'clickable "Fix the pump ★ Paint the hull" @10',
     '  clickable "Fix the pump ★" @20',
     '    clickable "★" @21',
-    '  clickable "Paint the hull" @30',
+    '  clickable "Paint the hull" @31',
+  ]);
+});
+
+test("what takes clicks inside a heading or a region of the same name is one to act on", () => {
+  const tree: AxNode[] = [
+    node("1", "RootWebArea", "Page", { childIds: ["2", "3"] }),
+    node("2", "heading", "Details", { parentId: "1", backendDOMNodeId: 10, childIds: ["21"] }),
+    node("21", "generic", "", { parentId: "2", backendDOMNodeId: 11, childIds: ["22"] }),
+    node("22", "StaticText", "Details", { parentId: "21" }),
+    node("3", "region", "Refresh", { parentId: "1", backendDOMNodeId: 20, childIds: ["31"] }),
+    node("31", "generic", "", { parentId: "3", backendDOMNodeId: 21, childIds: ["32"] }),
+    node("32", "StaticText", "Refresh", { parentId: "31" }),
+  ];
+  const { lines } = outlineOf(tree, {
+    maxChars: 10_000,
+    factsOf: (id) => (id % 10 === 1 ? { clickable: true } : {}),
+  });
+  expect(written(lines)).toEqual([
+    'heading "Details"',
+    '  clickable "Details" @11',
+    'region "Refresh"',
+    '  clickable "Refresh" @21',
   ]);
 });
 
