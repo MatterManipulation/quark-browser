@@ -63,6 +63,19 @@ it.effect(
     }),
 );
 
+it.effect("what a page downloads is heard of and not kept, in a guest made anew too", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const handle = yield* r.made("https://a.test/");
+    r.core.moved(handle);
+    yield* r.heard(handle);
+    const asked = () => r.core.sent.filter((each) => each.method === "Network.enable");
+    yield* r.until(handle, (state) => !state.loading && asked().length === 2);
+    for (const { params } of asked())
+      expect(params).toEqual({ maxTotalBufferSize: 0, maxResourceBufferSize: 0 });
+  }),
+);
+
 it.effect("a page whose guest Matter makes anew goes back where it was", () =>
   Effect.gen(function* () {
     const r = yield* rig;

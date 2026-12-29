@@ -29,6 +29,10 @@ const GUARDS = [CHROME_GLOBALS, PASSKEY_GUARD, FULLSCREEN, PROMPT_RETURNS_NULL]
 /** Chrome user agent and client hints cached once per run (constant for Chromium's process). */
 export type ChromeIdentity = NonNullable<ReturnType<typeof chromeIdentity>>;
 
+/** Chromium keeps what a page downloads for DevTools to read, about 100 MB a
+ * page and past the page's leaving; Browser reads only what was asked and answered. */
+const UNKEPT = { maxTotalBufferSize: 0, maxResourceBufferSize: 0 };
+
 /**
  * The page's DevTools domains, enabled once for each guest, and every change
  * Browser makes to what a page's own scripts see; nothing else of theirs is
@@ -63,7 +67,7 @@ export const enable = Effect.fn(function* (
     [
       link.send("Page.enable"),
       link.send("Runtime.enable"),
-      link.send("Network.enable"),
+      link.send("Network.enable", UNKEPT),
       link.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
       needsWhite
         ? link
