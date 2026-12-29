@@ -97,18 +97,26 @@ export const nodeOf = (inner: Inner, tab: string, reading: Reading | undefined) 
     }),
   );
 
-/** Reads the tab's page, kept as the latest under a new id. */
+/** Reads the tab's page, kept as the latest under a new id; or goes on in
+ * `goOn`, a read of the document it still shows, which stays what it was. */
 export const read = Effect.fn(function* (
   inner: Inner,
   tab: string,
   actor: AgentActor,
-  extra: { logs?: boolean; image?: boolean; boxes?: boolean } = {},
+  extra: {
+    logs?: boolean;
+    image?: boolean;
+    boxes?: boolean;
+    goOn?: { id: string; reading: Reading } | undefined;
+  } = {},
 ) {
   const handle = yield* handleOf(inner, tab);
   const seen = (yield* Ref.get(inner.reads)).readings.get(tab)?.seen ?? {
     console: 0,
     network: 0,
   };
+  const { goOn } = extra;
+  const kept = goOn?.reading.reads.get(goOn.id);
   const page = yield* inner.browser.pages.snapshot(
     handle,
     {
@@ -116,9 +124,12 @@ export const read = Effect.fn(function* (
       ...(extra.logs ? { consoleSince: seen.console, networkSince: seen.network } : {}),
       ...(extra.image ? { screenshot: true } : {}),
       ...(extra.boxes ? { boxes: true } : {}),
+      ...(goOn && kept ? { goOn: { ...kept, document: goOn.reading.document } } : {}),
     },
     actor,
   );
+  if (goOn && page.lines === kept?.lines)
+    return { page, lines: page.lines, ...goOn, fresh: false, reused: true };
   const open = new Set((yield* inner.browser.tabs).map((each) => each.id));
   const taken = yield* Ref.modify(inner.reads, (all) =>
     afterRead(
@@ -127,14 +138,29 @@ export const read = Effect.fn(function* (
       {
         handle,
         document: page.document,
+        url: page.url,
         lines: page.lines,
+        leftOut: page.leftOut,
+        frames: page.frames,
         scrollY: Math.round(page.viewport.scrollY),
       },
       open,
     ),
   );
-  return { page, lines: page.lines, ...taken };
+  return { page, lines: page.lines, ...taken, reused: false };
 });
 
-export const viewedAs = (inner: Inner, tab: string, id: string) =>
-  Ref.update(inner.reads, (all) => withReading(all, tab, (each) => ({ ...each, viewed: id })));
+/** Which read the tab's latest cursor goes on in: a first view's
+ * (`viewed`), or one of its words, whole tree or `find` (`paging`): that of
+ * `onlyIfLatest` alone, when given, as another read may have come since. */
+export const goesOnIn = (
+  inner: Inner,
+  tab: string,
+  which: Pick<Reading, "viewed" | "paging">,
+  onlyIfLatest?: string,
+) =>
+  Ref.update(inner.reads, (all) =>
+    withReading(all, tab, (each) =>
+      onlyIfLatest && each.latest?.id !== onlyIfLatest ? each : { ...each, ...which },
+    ),
+  );
