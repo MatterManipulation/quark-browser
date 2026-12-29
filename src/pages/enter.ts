@@ -22,6 +22,7 @@ import * as Result from "effect/Result";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { siteName } from "../addresses.js";
 import type { Link, LinkFailure } from "../devtools/link.js";
+import { attend, caughtUp } from "../devtools/reads.js";
 import { AgentGone, NotShown, PageChanged, SurfaceGone } from "../failures.js";
 import {
   agentEnded,
@@ -33,7 +34,7 @@ import {
   ownTakes,
 } from "./authority.js";
 import { askEach, askSite, type Consent, consent, keep, needsToOpen } from "./consent.js";
-import { apply, configure, type Inner, linkTo, need, setUpIfNeeded } from "./inner.js";
+import { apply, change, configure, type Inner, linkTo, need, setUpIfNeeded } from "./inner.js";
 import type { AgentActor, OwnActor } from "./model.js";
 import { syncCards } from "./requests.js";
 import { during, endDrive, type PageRecord, type Surface, until } from "./surface.js";
@@ -118,6 +119,34 @@ const found = (inner: Inner, surface: Surface) =>
       };
     }),
   );
+
+/** Has the page think it is seen and has focus, or no longer, whatever
+ * document it goes on to meanwhile. */
+const attending = (inner: Inner, surface: Surface, on: boolean) =>
+  found(inner, surface).pipe(
+    Effect.flatMap(({ link }) =>
+      attend(link, on).pipe(Effect.andThen(on ? caughtUp(link) : Effect.void)),
+    ),
+    Effect.retry({ while: (failure) => failure instanceof PageChanged }),
+  );
+
+/** The page thinks it is seen, and has drawn since, before anything of an
+ * agent's reaches it. */
+const attended = (inner: Inner, surface: Surface) =>
+  Effect.gen(function* () {
+    if ((yield* SubscriptionRef.get(surface.record)).attended) return;
+    yield* attending(inner, surface, true);
+    yield* change(surface, (record) => ({ ...record, attended: true }));
+  });
+
+/** No agent is at work on the page any more: it is seen only while it is. */
+export const rest = (inner: Inner, handle: WebHandle) =>
+  Effect.gen(function* () {
+    const surface = yield* need(inner, handle);
+    yield* change(surface, (record) => ({ ...record, attended: false }));
+    yield* ready(inner, surface);
+    yield* attending(inner, surface, false);
+  }).pipe(Effect.ignore);
 
 /** After a take that changed who drives: everything that stood on the page
  * before ends, and the page's own requests go to the person or wait. */
@@ -238,6 +267,7 @@ export const agentReads = <A, E, R>(
       moved(
         ready(inner, surface).pipe(
           Effect.andThen(present),
+          Effect.andThen(attended(inner, surface)),
           Effect.andThen(found(inner, surface)),
           Effect.flatMap(work),
         ),
@@ -292,9 +322,9 @@ export const agentChanges = <A, E, R>(
           return yield* changing(
             inner,
             surface,
-            (at): Effect.Effect<A, E | PageChanged, R> =>
+            (at): Effect.Effect<A, E | LinkFailure, R> =>
               at.record.core?.document === stood.core?.document
-                ? work(at)
+                ? Effect.andThen(attended(inner, surface), work(at))
                 : Effect.fail(new PageChanged()),
           );
         }),

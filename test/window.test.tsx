@@ -1780,21 +1780,25 @@ test("a tab that records keeps its page drawn out of sight behind the one in fro
   expect(document.querySelectorAll('[role="img"][aria-label="Recording"]')).toHaveLength(2);
 });
 
-test("a tab an agent drives or works in behind the one in front keeps a place out of sight; the person's tabs behind have none, and their pages rest", () => {
+test("a tab an agent is at work in behind the one in front keeps a place out of sight; the person's tabs behind, and one an agent drives and left idle, have none, and their pages rest", () => {
   const front = tab({ id: "b-front", handle: "h-front" });
   const agents = tab({
     id: "b-agent",
     handle: "h-agent",
     driver: { kind: "agent", agent: { id: "a", name: "Matter's agent" } },
+    worked: true,
   });
+  const { worked: _worked, ...driven } = agents;
+  const idle: TabView = { ...driven, id: "b-idle", handle: "h-idle" };
   const read = tab({ id: "b-read", handle: "h-read", worked: true });
   const persons = tab({ id: "b-person", handle: "h-person" });
   const asleep = tab({ id: "b-asleep", state: { state: "asleep" } });
-  const all = [front, agents, read, persons, asleep];
+  const all = [front, agents, read, persons, idle, asleep];
   expect(all.map((each) => pagePlace(each, front))).toEqual([
     "front",
     "out-of-sight",
     "out-of-sight",
+    undefined,
     undefined,
     undefined,
   ]);

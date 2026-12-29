@@ -33,9 +33,6 @@ export type ChromeIdentity = NonNullable<ReturnType<typeof chromeIdentity>>;
  * The page's DevTools domains, enabled once for each guest, and every change
  * Browser makes to what a page's own scripts see; nothing else of theirs is
  * Browser's. Each script runs in every document before the page's own.
- * - Focus emulation: `document.hasFocus()` is true whatever window has
- *   focus, so an agent's typing reaches the page while the person's focus
- *   stays theirs.
  * - User agent and client hints (IDENTITY, `chromeIdentity`): Chrome's
  *   brand, not the app's, as sites expect of the person's browser.
  * - CHROME_GLOBALS: `window.chrome`'s app, csi and loadTimes, which
@@ -64,7 +61,6 @@ export const enable = Effect.fn(function* (
       link.send("Page.enable"),
       link.send("Runtime.enable"),
       link.send("Network.enable"),
-      link.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
       needsWhite
         ? link
             .send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
@@ -99,6 +95,24 @@ export const enable = Effect.fn(function* (
   if (identity) yield* link.send("Emulation.setUserAgentOverride", identity);
   return identity;
 });
+
+/** Has the page think it is seen and has focus, whatever Matter's windows
+ * show, so an agent's typing reaches it, and it draws, while the person's
+ * focus stays theirs; or no longer, when a page nobody sees rests, as in
+ * Chrome. */
+export const attend = (link: Link, enabled: boolean) =>
+  Effect.asVoid(link.send("Emulation.setFocusEmulationEnabled", { enabled }));
+
+/** How long a page that rested is given to draw what it put off. */
+const CATCH_UP_MS = 500;
+
+/** Until the page drew a frame, with what it put off to its next one while it
+ * rested: one that draws none (its dialog holds it, say) isn't waited on. */
+export const caughtUp = (link: Link) =>
+  evaluate(link, "new Promise(requestAnimationFrame)", { awaitPromise: true }).pipe(
+    Effect.catchIf(commandFailed, () => Effect.void),
+    Effect.timeoutOption(CATCH_UP_MS),
+  );
 
 /** One frame's tree and the iframe element that holds it, when its document
  * is in this page's process; nothing for a frame Chromium won't read here. */

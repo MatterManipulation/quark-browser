@@ -58,9 +58,9 @@ export const makeAgentTools = (browser: typeof Browser.Service) =>
       waitFor: (input: WaitInput) => waitFor(inner, input),
       dialog: (input: DialogInput) => dialog(inner, input),
       resize: (input: ResizeInput) => resize(inner, input),
-      record: (input: RecordInput) => record(inner, input),
+      record: (input: RecordInput) => browser.during(input.tab, record(inner, input)),
       close: (input: CloseInput) => close(inner, input),
       evaluate: (input: EvaluateInput) => evaluate(inner, input),
-      logs: (input: LogsInput) => logs(inner, input),
+      logs: (input: LogsInput) => browser.during(input.tab, logs(inner, input)),
     };
   });

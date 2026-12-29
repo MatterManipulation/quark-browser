@@ -17,7 +17,7 @@ import type { PageCore } from "../core.js";
 import { emulate } from "../devtools/emulation.js";
 import { DialogOpened, type Link, type LinkFailure, viewport } from "../devtools/link.js";
 import { type Mirror, newDocument } from "../devtools/mirror.js";
-import { type ChromeIdentity, enable } from "../devtools/reads.js";
+import { attend, type ChromeIdentity, enable } from "../devtools/reads.js";
 import { goTo } from "../devtools/steps.js";
 import { logged, SurfaceGone } from "../failures.js";
 import type { Grants } from "../grants.js";
@@ -262,12 +262,14 @@ const setUp = (inner: Inner, surface: Surface, revision: string) => {
   const attempt = (expected: string): Effect.Effect<void, LinkFailure> =>
     Effect.gen(function* () {
       const link = linkTo(inner, surface, Effect.succeed(expected), Effect.fail);
-      const { pending, size, fit } = yield* SubscriptionRef.get(surface.record);
+      const { pending, size, fit, driver, attended } = yield* SubscriptionRef.get(surface.record);
       const known = yield* Ref.get(inner.identity);
       // Directives, DevTools domains, init scripts, and any custom page size run
       // in one batch before the first navigation starts.
       const identity = yield* enable(link, known, [
         apply(inner, surface),
+        // A page made for an agent loads as one that is seen.
+        ...((attended ?? driver.kind === "agent") ? [attend(link, true)] : []),
         ...(typeof size === "object" ? [emulate(link, size, fit)] : []),
       ]);
       if (!known && identity) yield* Ref.set(inner.identity, identity);
