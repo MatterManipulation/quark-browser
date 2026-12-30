@@ -149,6 +149,7 @@ export function PhoneTab({
                   key={`picture ${tab.id}`}
                   tab={tab}
                   where={where}
+                  closed={view.windows === 0}
                   drawn={watching.kind === "ready" && watching.value}
                 />
                 <Acts
@@ -239,9 +240,21 @@ export function standing(
 /** The page as its computer draws it now, taken again as the page moves on or
  * an agent acts in it. With none of Browser's windows open there it is the
  * last one taken here, or its site's mark, which says so where the page is
- * open but Matter can't picture it: Browser's window there is put away. */
-function Picture({ tab, where, drawn: placed }: { tab: TabView; where: string; drawn: boolean }) {
-  const drawn = placed && !tab.loadFailed && tab.state.state === "ready";
+ * open but Matter can't picture it: Browser's window there is put away, or
+ * `closed` while the page stays awake, as one that plays sound does. */
+function Picture({
+  tab,
+  where,
+  closed,
+  drawn: placed,
+}: {
+  tab: TabView;
+  where: string;
+  closed: boolean;
+  drawn: boolean;
+}) {
+  const open = !tab.loadFailed && tab.state.state === "ready";
+  const drawn = placed && open;
   const picture = useRead(browserService.picture, drawn ? { id: tab.id } : undefined);
   const { again } = picture;
   const now = `${tab.visit} ${tab.log.at(-1)?.at}`;
@@ -258,7 +271,10 @@ function Picture({ tab, where, drawn: placed }: { tab: TabView; where: string; d
   // Another page's picture stays only while this one's is on its way.
   if (!last || (last.visit !== tab.visit && picture.kind === "failed")) {
     // A page's own dialog holds it too, and is asked here itself.
-    const away = picture.kind === "failed" && picture.problem.code === "WEB_FAILED" && !tab.dialog;
+    const untaken =
+      picture.kind === "failed" && picture.problem.code === "WEB_FAILED" && !tab.dialog;
+    // With no window to draw it, none is asked for, so none fails.
+    const away = untaken || (closed && open && !drawn);
     return (
       <div className="browser-phone-unpictured">
         <SiteMark tab={tab} />

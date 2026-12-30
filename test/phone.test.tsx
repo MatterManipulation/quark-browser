@@ -225,6 +225,26 @@ test("a tab's page on a phone shows its picture while its computer can take one,
   );
 });
 
+test("a tab's page on a phone says Browser isn't on screen there when a page that stays awake has no window to draw it", async () => {
+  const unpictured = () => document.querySelector(".browser-phone-unpictured")?.textContent;
+  // It plays sound, so it stays ready; its watch waits for a window, and no picture fails.
+  const closed = computer("studio", [tabOf({ handle: "h1" })], 0);
+  await draw([closed], page(closed));
+  expect(closed.run.callsOf(browserService.picture)).toEqual([]);
+  expect(unpictured()).toBe("SBrowser isn't on screen on studio.");
+  // With a window open there its picture may be on its way.
+  const open = computer("studio", [tabOf({ handle: "h1" })], 1);
+  await draw([open], page(open));
+  expect(unpictured()).toBe("S");
+  // A page that isn't there has its own reason, said above the mark.
+  const failed = tabOf({ loadFailed: { url: "https://shop.test/", error: "net::ERR_FAILED" } });
+  for (const tab of [failed, tabOf({ state: { state: "asleep" } })]) {
+    const studio = computer("studio", [tab], 0);
+    await draw([studio], page(studio));
+    expect(unpictured()).toBe("S");
+  }
+});
+
 test("a tab's page on a phone never says a page is open that waits for Browser to open there", async () => {
   const studio = computer("studio", [tabOf({ handle: "h1", state: { state: "loading" } })]);
   await draw([studio], <BrowsePlace params={{ tab: "babcdef01" }} client={testClient()} />);
