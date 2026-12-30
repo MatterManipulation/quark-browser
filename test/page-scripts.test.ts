@@ -10,6 +10,7 @@ import {
   PREPARE_ACT,
   SELECT_WORD,
   SOURCE_AT,
+  WAIT_FOR,
   WATCH_QUIET,
 } from "../src/devtools/functions.js";
 import {
@@ -270,4 +271,58 @@ test("PREPARE_ACT checks coverage, disabled, file picker, and landing in one tur
   expect(prepare.call(off, null, false, true, "press")).toBe("ok");
   expect(prepare.call(lbl, null, true, true, "press")).toBe("file-picker");
   expect(prepare.call(lbl, null, true, false, "press")).toBe("ok");
+});
+
+test("a wait for words sees them come and go by style as by text, looks at a page that moves every frame ten times a second, and looks once more at its end", async () => {
+  vi.useFakeTimers();
+  // jsdom lays nothing out: what a page shows is what isn't `hidden` here.
+  let looks = 0;
+  Object.defineProperty(document.body, "innerText", {
+    configurable: true,
+    get: () => {
+      looks += 1;
+      return [...document.body.children]
+        .map((each) => (each.hasAttribute("hidden") ? "" : each.textContent))
+        .join("\n");
+    },
+  });
+  try {
+    const wait = new Function(`return (${WAIT_FOR})`)() as (
+      text: string | null,
+      gone: string | null,
+      ms: number,
+    ) => Promise<boolean>;
+    const settled = async (waiting: Promise<boolean>, change: () => void) => {
+      let met: boolean | undefined;
+      void waiting.then((each) => (met = each));
+      await vi.advanceTimersByTimeAsync(300);
+      expect(met).toBeUndefined();
+      change();
+      await vi.advanceTimersByTimeAsync(100);
+      return met;
+    };
+    document.body.innerHTML = `<p id="busy">Loading…</p><p id="done" hidden>Saved</p>`;
+    const at = (id: string) => document.getElementById(id) as HTMLElement;
+    expect(
+      await settled(wait(null, "Loading…", 5_000), () => at("busy").setAttribute("hidden", "")),
+    ).toBe(true);
+    expect(
+      await settled(wait("Saved", null, 5_000), () => at("done").removeAttribute("hidden")),
+    ).toBe(true);
+    expect(
+      await settled(wait("Again", null, 5_000), () => (at("done").textContent = "Again")),
+    ).toBe(true);
+
+    looks = 0;
+    const never = wait("Never", null, 1_000);
+    for (let frame = 0; frame < 60; frame++) {
+      at("done").style.transform = `rotate(${frame}deg)`;
+      await vi.advanceTimersByTimeAsync(17);
+    }
+    expect(await never).toBe(false);
+    expect(looks).toBeLessThanOrEqual(13);
+  } finally {
+    Reflect.deleteProperty(document.body, "innerText");
+    vi.useRealTimers();
+  }
 });
