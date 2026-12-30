@@ -8,7 +8,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { exactSite } from "../addresses.js";
 import { commandFailed } from "../devtools/link.js";
 import { since } from "../devtools/mirror.js";
-import { metrics, otherFramesFrom, outline } from "../devtools/reads.js";
+import { otherFramesFrom, outline } from "../devtools/reads.js";
 import { waitText } from "../devtools/steps.js";
 import { inSurface } from "../drawn.js";
 import { PageChanged, TimedOut } from "../failures.js";
@@ -74,17 +74,16 @@ const picture = (inner: Inner, at: At, area?: WebRect) =>
   );
 
 /** The page's outline as `options` asks; while the page's own dialog waits,
- * the dialog is what there is. */
+ * the dialog is what there is: the page itself, its size even, answers nothing
+ * until then. */
 const read = (at: At, options: WebSnapshotOptions, waiting: boolean) =>
   waiting
-    ? metrics(at.link).pipe(
-        Effect.map((viewport) => ({
-          lines: [],
-          leftOut: { lines: 0, offscreen: 0 },
-          frames: undefined,
-          viewport,
-        })),
-      )
+    ? Effect.succeed({
+        lines: [],
+        leftOut: { lines: 0, offscreen: 0 },
+        frames: undefined,
+        viewport: { width: 0, height: 0, scrollX: 0, scrollY: 0 },
+      })
     : outline(at.link, {
         maxChars: PAGE_LIMITS.outlineChars,
         ...(options.scope !== undefined ? { scope: options.scope } : {}),
