@@ -318,6 +318,42 @@ test("a tab's picture on a phone is taken at most every 3 seconds while an agent
   expect(taken()).toBe(7);
 });
 
+test("a tab's picture on a phone keeps that pace from page to page too: the first at once, and the last always", async () => {
+  vi.useFakeTimers();
+  const studio = computer("studio", []);
+  const taken = () => studio.run.callsOf(browserService.picture).length;
+  studio.run.on(browserService.picture, () => ({ png: `${taken()}` }));
+  studio.run.set(browserService.watch, true, { id: "babcdef01" });
+  const at = async (visit: number, state: "loading" | "ready") => {
+    const tab = tabOf({ handle: "h1", visit, state: { state } });
+    await draw([studio], page({ ...studio, view: { ...studio.view, windows: 1, tabs: [tab] } }));
+  };
+  const wait = (ms: number) => act(async () => vi.advanceTimersByTime(ms));
+  await at(0, "loading");
+  expect(taken()).toBe(0);
+  await at(0, "ready");
+  expect(taken()).toBe(1);
+  // Four seconds of a new page each half second.
+  for (let visit = 1; visit <= 8; visit++) {
+    await at(visit, "loading");
+    await wait(250);
+    await at(visit, "ready");
+    await wait(250);
+  }
+  expect(taken()).toBe(2);
+  await wait(3_000);
+  expect(taken()).toBe(3);
+  expect(document.querySelector("img[alt=Cart]")?.getAttribute("src")).toBe(
+    "data:image/png;base64,3",
+  );
+  await wait(60_000);
+  expect(taken()).toBe(3);
+  // The pace has passed: the next page is pictured as it is there.
+  await at(9, "loading");
+  await at(9, "ready");
+  expect(taken()).toBe(4);
+});
+
 test("a tab's page on a phone never says a page is open that waits for Browser to open there", async () => {
   const studio = computer("studio", [tabOf({ handle: "h1", state: { state: "loading" } })]);
   await draw([studio], <BrowsePlace params={{ tab: "babcdef01" }} client={testClient()} />);

@@ -28,6 +28,7 @@ import { siteNeeds } from "./authority.js";
 import { needsToOpen } from "./consent.js";
 import { consentToOpen } from "./enter.js";
 import { gone, heard } from "./heard.js";
+import { dropIcons } from "./icon.js";
 import {
   answersChanged,
   configure,
@@ -223,13 +224,14 @@ const answer = (
     : inner.grants.set(profile, site, kind, allowed)
   ).pipe(Effect.andThen(answersChanged(inner)));
 
-/** Clears a profile's data in Matter, and the person's answers about its
+/** Clears a profile's data in Matter, its icons, and the person's answers about its
  * sites: answers that couldn't be forgotten fail the clearing, since what the
  * person cleared would still be allowed. */
 const clearProfile = (inner: Inner, profile: WebProfile) =>
   inner.core
     .clearProfile(profile)
     .pipe(
+      Effect.andThen(dropIcons(inner, profile.id)),
       Effect.andThen(inner.grants.forgetProfile(profile.id)),
       Effect.andThen(answersChanged(inner)),
     );

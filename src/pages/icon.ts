@@ -38,8 +38,9 @@ const read = Effect.fn(function* (link: Link, url: string) {
 });
 
 /** The page's icon at `url`, the one it names itself; none when it can't be
- * had. Read once for each address in a profile while Browser runs; a read
- * that was cut short, as by its page going on, is no answer. */
+ * had. Read once for each address in a profile while Browser runs, or until
+ * the profile is cleared; a read that was cut short, as by its page going on,
+ * is no answer. */
 export const icon = Effect.fn(function* (inner: Inner, handle: WebHandle, url: string) {
   const surface = yield* need(inner, handle);
   const { core, facts } = yield* SubscriptionRef.get(surface.record);
@@ -54,3 +55,10 @@ export const icon = Effect.fn(function* (inner: Inner, handle: WebHandle, url: s
   inner.icons.set(key, once);
   return yield* once;
 });
+
+/** Drops the icons read in `profile`: one may show whose account it was. */
+export const dropIcons = (inner: Inner, profile: string) =>
+  Effect.sync(() => {
+    for (const key of inner.icons.keys())
+      if (key.startsWith(`${profile} `)) inner.icons.delete(key);
+  });

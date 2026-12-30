@@ -237,7 +237,7 @@ export function standing(
   return `Open in Matter on ${where}${profile ? `, in ${profile}` : ""}.`;
 }
 
-/** While an agent's steps keep coming, its page is pictured no more often. */
+/** While an agent's steps or new pages keep coming, a tab is pictured no more often. */
 const PICTURE_PACE_MS = 3_000;
 
 /** The page as its computer draws it now, taken again as the page moves on or
@@ -259,32 +259,31 @@ function Picture({
 }) {
   const open = !tab.loadFailed && tab.state.state === "ready";
   const drawn = placed && open;
-  const picture = useRead(browserService.picture, drawn ? { id: tab.id } : undefined);
+  // What the picture was asked for: it may come once the page moved on.
+  const [of, setOf] = useState<{ now: string; visit: number }>();
+  const picture = useRead(browserService.picture, drawn && of ? { id: tab.id } : undefined);
   const { again } = picture;
   const now = `${tab.visit} ${tab.log.at(-1)?.at}`;
-  // What the picture was asked for: it may come once the page moved on.
-  const [of, setOf] = useState({ now, visit: tab.visit });
-  const asked = useRef(Date.now());
+  const asked = useRef(0);
   // Asked again, one on its way would begin anew: it comes first.
   const coming = picture.kind === "loading";
   useEffect(() => {
-    if (of.now === now) return;
-    // One not drawn meanwhile is read anew as it is.
-    if (!drawn) return setOf({ now, visit: tab.visit });
-    if (coming) return;
-    const due = setTimeout(
-      () => {
-        asked.current = Date.now();
-        setOf({ now, visit: tab.visit });
-        again();
-      },
-      asked.current + PICTURE_PACE_MS - Date.now(),
-    );
+    // One not drawn, as while it loads, is read anew once it is, at the same pace.
+    if (!drawn) return setOf(undefined);
+    if (of?.now === now || coming) return;
+    const take = () => {
+      asked.current = Date.now();
+      setOf({ now, visit: tab.visit });
+      if (of) again();
+    };
+    const wait = asked.current + PICTURE_PACE_MS - Date.now();
+    if (wait <= 0) return take();
+    const due = setTimeout(take, wait);
     return () => clearTimeout(due);
   }, [drawn, of, now, tab.visit, coming, again]);
   const [last, setLast] = useState<{ png: string; visit: number }>();
   const taken = picture.kind === "ready" ? picture.value.png : undefined;
-  if (taken && taken !== last?.png) setLast({ png: taken, visit: of.visit });
+  if (of && taken && taken !== last?.png) setLast({ png: taken, visit: of.visit });
   // Another page's picture stays only while this one's is on its way.
   if (!last || (last.visit !== tab.visit && picture.kind === "failed")) {
     // A page's own dialog holds it too, and is asked here itself.

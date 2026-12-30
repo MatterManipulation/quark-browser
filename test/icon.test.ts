@@ -113,3 +113,19 @@ it.effect("an SVG icon says it is one, and a read the page never answers is aske
     );
   }),
 );
+
+it.effect("clearing a profile's browsing data drops its icons, and no other profile's", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const loaded = named(r, { icon: ICON, loads: true, content: PNG });
+    const handle = yield* r.opened(own);
+    const work = yield* r.pages.create({ profile: WORK, url: "https://a.test/" });
+    yield* r.until(work, (state) => !state.loading && state.url !== "");
+    const both = Effect.all([r.pages.icon(handle, ICON), r.pages.icon(work, ICON)]);
+    yield* through(both);
+    expect(loaded).toHaveLength(2);
+    yield* r.pages.clearProfile(WORK);
+    yield* through(both);
+    expect(loaded).toHaveLength(3);
+  }),
+);
