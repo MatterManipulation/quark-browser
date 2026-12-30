@@ -222,6 +222,54 @@ test("what an action started is its own however long its input took to land", as
   });
 });
 
+test("what quick actions change at once isn't taken for the page's own: a later one's slow result there is waited for", async () => {
+  await onTickingPage(async () => {
+    const out = document.getElementById("out") as HTMLElement;
+    await quietAfter();
+    for (let click = 1; click <= 6; click++) {
+      // It lands while the input does, before the wait begins.
+      out.textContent = `${click} added`;
+      await vi.advanceTimersByTimeAsync(20);
+      expect(await quietAfter(20)).toBe(120);
+      await vi.advanceTimersByTimeAsync(150);
+    }
+    every90(6, (at) => {
+      out.textContent = at === 6 ? "saved" : "saving";
+    });
+    await quietAfter();
+    expect(out.textContent).toBe("saved");
+  });
+});
+
+test("a page quiet but for a long result keeps no watcher once that is in", async () => {
+  vi.useFakeTimers();
+  document.body.innerHTML = `<p id="out"></p>`;
+  const out = document.getElementById("out") as HTMLElement;
+  try {
+    every90(16, (at) => {
+      out.textContent = `step ${at}`;
+    });
+    expect(await quietAfter()).toBeLessThan(3_000);
+    expect(out.textContent).toBe("step 16");
+    expect(steady).toBe(false);
+    expect(watcher()).toBe(undefined);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a wait that passed over a change of the page's own says so, though it ends well after it", async () => {
+  await onTickingPage(async ({ clock, stop }) => {
+    await quietAfter();
+    stop();
+    watch(0);
+    await vi.advanceTimersByTimeAsync(5);
+    clock.textContent = "one more tick";
+    await vi.advanceTimersByTimeAsync(125);
+    expect(poll(120)).toMatchObject({ done: true, steady: true });
+  });
+});
+
 test("what covers a target is named by its words, else the words of the shadow component it is in, else its tag", () => {
   document.body.innerHTML = `<div id="cmpwrapper"></div><p id="said">Sign up today</p><section><div id="plain"></div></section>`;
   const host = document.getElementById("cmpwrapper") as HTMLElement;

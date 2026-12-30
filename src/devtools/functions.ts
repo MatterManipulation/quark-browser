@@ -315,9 +315,10 @@ export const WATCH_QUIET = `function (ago) {
   // a break: reading a huge page holds its scripts for most of that.
   const beats = new WeakMap();
   let began, last, active;
-  // When something last changed that had for a second.
+  // When something of the page's own last changed.
   let steadyAt = -Infinity;
-  // What this wait waits for: once quiet it came to rest, and starts over.
+  // What changed since the page last came to rest and isn't its own: once
+  // quiet it is at rest too, and starts over.
   const waited = new Set();
   const busy = () => {
     last = performance.now();
@@ -335,8 +336,10 @@ export const WATCH_QUIET = `function (ago) {
       let beat = parts.get(part);
       if (!beat || now - beat.at >= 1000) parts.set(part, (beat = { from: now }));
       beat.at = now;
-      if (now - beat.from >= 1000) steadyAt = now;
-      if (beat.from <= began - 1000) continue;
+      if (beat.from <= began - 1000) {
+        steadyAt = now;
+        continue;
+      }
       waited.add(beat);
       own = false;
     }
@@ -347,16 +350,24 @@ export const WATCH_QUIET = `function (ago) {
       last = performance.now();
       began = last - ago;
       active = false;
-      waited.clear();
+      // What the action changed already, as its input landed, stays waited for.
+      for (const beat of waited) {
+        if (beat.from > began - 1000) continue;
+        steadyAt = Math.max(steadyAt, beat.at);
+        waited.delete(beat);
+      }
     },
     read(needMs, activeNeedMs) {
       const now = performance.now();
       const idle = now - last;
       const done = idle >= (active ? activeNeedMs : needMs);
-      if (done) for (const beat of waited) beat.at = -Infinity;
+      if (done) {
+        for (const beat of waited) beat.at = -Infinity;
+        waited.clear();
+      }
       // It stays only on a page that changes by itself, to know that from what the next action does.
       if (done && now - steadyAt > 1000) entry.stop();
-      return { done, idle, active, steady: now - steadyAt < activeNeedMs };
+      return { done, idle, active, steady: steadyAt > began - activeNeedMs };
     },
     stop() {
       observer.disconnect();
