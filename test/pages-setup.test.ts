@@ -18,7 +18,7 @@ import {
   PASSKEY_ENDED,
   PASSKEY_STOP,
 } from "../src/devtools/guards.js";
-import { agent, codeOf, PERSON, PROFILE, type Rig, rig } from "./rig.js";
+import { agent, codeOf, PERSON, PROFILE, type Rig, rig, through } from "./rig.js";
 
 /** The page says something to Browser, as its guard scripts do, in its console. */
 const say = (r: Rig, handle: string, what: string) =>
@@ -124,7 +124,7 @@ it.effect(
       say(r, handle, PASSKEY_ASKED);
       yield* r.heard(handle);
       expect((yield* r.state(handle)).passkey).toBe(true);
-      expect(yield* consoleOf(r, handle)).toEqual([]);
+      expect(yield* through(consoleOf(r, handle))).toEqual([]);
       yield* r.pages.passkeyElsewhere(handle, PERSON);
       expect(String(r.core.sent.at(-1)?.params.expression)).toContain(PASSKEY_STOP);
       say(r, handle, PASSKEY_ENDED);
@@ -239,7 +239,7 @@ it.effect(
       yield* r.heard(handle);
       expect((yield* r.state(handle)).fullscreen).toBe(true);
       // Browser's word, never the page's log.
-      expect(yield* consoleOf(r, handle)).toEqual([]);
+      expect(yield* through(consoleOf(r, handle))).toEqual([]);
       say(r, handle, FULLSCREEN_OFF);
       yield* r.heard(handle);
       expect((yield* r.state(handle)).fullscreen).toBeUndefined();

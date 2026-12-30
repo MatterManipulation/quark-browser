@@ -1,7 +1,6 @@
 // A page thinks it is seen and has focus once an agent has been at work in it;
 // the person's other tabs rest behind another as in Chrome.
 import { expect, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -68,28 +67,49 @@ it.effect("the person's tab is told before anything of an agent's reaches it, th
   }),
 );
 
-it.effect("the person's page draws a frame before an agent's first read of it", () =>
+it.effect("the person's page has a moment to draw before an agent's first read of it", () =>
   Effect.gen(function* () {
     const r = yield* browserRig;
     const own = agent("own");
     const tab = yield* r.tab();
-    const drew = yield* Deferred.make<object>();
-    const asked = yield* Deferred.make<void>();
-    r.core.knobs.instead = ({ params }) =>
-      String(params.expression).includes("requestAnimationFrame")
-        ? Effect.andThen(Deferred.succeed(asked, undefined), Deferred.await(drew))
-        : undefined;
+    const handle = yield* handleIn(r, tab);
     const reads = () => r.core.sent.filter((each) => each.method === "Accessibility.getFullAXTree");
     const read = yield* Effect.forkChild(r.calling(own, r.tools.snapshot({ tab })));
-    yield* Deferred.await(asked);
+    yield* TestClock.adjust("99 millis");
+    expect(told(r, handle)).toEqual([true]);
     expect(reads()).toHaveLength(0);
-    yield* Deferred.succeed(drew, {});
     yield* through(Fiber.join(read));
     expect(reads().length).toBeGreaterThan(0);
   }),
 );
 
-it.effect("the person's page's dialog is answered at once: the page hears nothing until then", () =>
+it.effect(
+  "a page that never answers that it is seen holds up no call, and nothing is taken back",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* browserRig;
+      const own = agent("own");
+      const tab = yield* r.tab();
+      let cancelled = false;
+      r.core.knobs.instead = ({ method }) =>
+        method === EMULATION
+          ? Effect.never.pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  cancelled = true;
+                }),
+              ),
+            )
+          : undefined;
+      yield* through(r.calling(own, r.tools.snapshot({ tab })));
+      const stopped = yield* Effect.forkChild(r.calling(own, r.tools.snapshot({ tab })));
+      yield* TestClock.adjust("50 millis");
+      yield* Fiber.interrupt(stopped);
+      expect(cancelled).toBe(false);
+    }),
+);
+
+it.effect("the person's page's dialog is answered though it holds the page", () =>
   Effect.gen(function* () {
     const r = yield* browserRig;
     const own = agent("own");
@@ -112,6 +132,6 @@ it.effect("the person's page's dialog is answered at once: the page hears nothin
     r.core.emit({ type: "cdp", handle, method: "Page.javascriptDialogClosed", params: {} });
     yield* r.until(tab, (each) => each.page.state === "open" && !each.page.now?.dialog);
     yield* through(r.calling(own, r.tools.snapshot({ tab })));
-    expect(told(r, handle)).toEqual([true]);
+    expect(told(r, handle).at(-1)).toBe(true);
   }),
 );

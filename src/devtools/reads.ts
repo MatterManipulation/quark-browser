@@ -102,14 +102,6 @@ export const enable = Effect.fn(function* (
 export const attend = (link: Link) =>
   link.send("Emulation.setFocusEmulationEnabled", { enabled: true });
 
-/** Until the page drew a frame, with what it put off to its next one while it
- * rested, or half a second went by. The page ends the wait itself: a command
- * taken back that never ends leaves Matter waiting for it. */
-export const caughtUp = (link: Link) =>
-  evaluate(link, "new Promise((go) => { requestAnimationFrame(go); setTimeout(go, 500); })", {
-    awaitPromise: true,
-  }).pipe(Effect.catchIf(commandFailed, () => Effect.void));
-
 /** One frame's tree and the iframe element that holds it, when its document
  * is in this page's process; nothing for a frame Chromium won't read here. */
 const frameTree = (link: Link, frameId: string) =>

@@ -22,7 +22,7 @@ import * as Result from "effect/Result";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { siteName } from "../addresses.js";
 import type { Link, LinkFailure } from "../devtools/link.js";
-import { attend, caughtUp } from "../devtools/reads.js";
+import { attend } from "../devtools/reads.js";
 import { AgentGone, NotShown, PageChanged, SurfaceGone } from "../failures.js";
 import {
   agentEnded,
@@ -120,19 +120,22 @@ const found = (inner: Inner, surface: Surface) =>
     }),
   );
 
-/** The page thinks it is seen, whatever document it goes on to meanwhile, and
- * has drawn since, before anything of an agent's reaches it; from then on for
- * good. One its dialog holds hears nothing until that is answered: the next
- * call tells it. */
+/** How long a page that rested is given to draw what it put off. */
+const CATCH_UP_MS = 100;
+
+/** Has the page think it is seen before anything of an agent's reaches it, and
+ * from then on. Its answer isn't waited for: a page's commands go in order,
+ * and one its dialog or its own script holds answers late or never. */
 const attended = (inner: Inner, surface: Surface) =>
   Effect.gen(function* () {
-    const record = yield* SubscriptionRef.get(surface.record);
-    if (record.attended || record.dialog) return;
-    yield* found(inner, surface).pipe(
-      Effect.flatMap(({ link }) => Effect.andThen(attend(link), caughtUp(link))),
-      Effect.retry({ while: (failure) => failure instanceof PageChanged }),
+    if ((yield* SubscriptionRef.get(surface.record)).attended) return;
+    const { link } = yield* found(inner, surface);
+    yield* attend(link).pipe(
+      Effect.andThen(change(surface, (record) => ({ ...record, attended: true }))),
+      Effect.exit,
+      Effect.forkDetach({ startImmediately: true }),
     );
-    yield* change(surface, (record) => ({ ...record, attended: true }));
+    yield* Effect.sleep(CATCH_UP_MS);
   });
 
 /** After a take that changed who drives: everything that stood on the page
