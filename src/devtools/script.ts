@@ -2,7 +2,6 @@
 // An agent's own script, run in the page's own world as T3 Code's
 // preview_evaluate runs one: what the page's JavaScript can do and no more.
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import { ScriptFailed, ScriptTimedOut } from "../failures.js";
 import type { Link } from "./link.js";
@@ -28,19 +27,6 @@ interface Evaluated {
 /** The most a script's error says, in characters. */
 const THROWN_CHARS = 1_000;
 
-/** Sends one run of a script, and never takes it back: it may never answer,
- * and Matter takes nothing more from Browser while it waits for a command
- * taken back to end. Whoever waits for its answer may stop at any time. */
-const sent = (link: Link, params: object) =>
-  link
-    .send<Evaluated>("Runtime.evaluate", params)
-    .pipe(
-      Effect.exit,
-      Effect.forkDetach({ startImmediately: true }),
-      Effect.flatMap(Fiber.join),
-      Effect.flatten,
-    );
-
 /**
  * Runs `script` in the page's main world, a promise awaited, its value by
  * value. DevTools' console mode (`replMode`) allows await at the top but
@@ -56,7 +42,7 @@ export const runScript = Effect.fn(function* (
   end: Effect.Effect<void>,
 ) {
   const params = { expression: script, returnByValue: true, awaitPromise: true };
-  const run = sent(link, params).pipe(
+  const run = link.send<Evaluated>("Runtime.evaluate", params).pipe(
     Effect.flatMap((classic) => {
       const failure = classic.exceptionDetails;
       const unparsed =
@@ -64,7 +50,7 @@ export const runScript = Effect.fn(function* (
         failure.scriptId !== undefined &&
         failure.stackTrace === undefined;
       return unparsed && script.includes("await")
-        ? sent(link, { ...params, replMode: true })
+        ? link.send<Evaluated>("Runtime.evaluate", { ...params, replMode: true })
         : Effect.succeed(classic);
     }),
     Effect.onInterrupt(() => end),
