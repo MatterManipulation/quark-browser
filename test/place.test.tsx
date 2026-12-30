@@ -4,7 +4,7 @@
 // What the window says and asks goes to its own computer's Browser alone.
 
 import { testClient, testPeers } from "@matter/testing";
-import { act, type ReactNode } from "react";
+import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test } from "vitest";
 import type { Download, Profile } from "../src/model.js";
@@ -593,4 +593,58 @@ test("a computer whose Browser is still starting waits, with no list and no new 
   expect([...nav().querySelectorAll("[role=status]")].map((each) => each.textContent)).toEqual([
     "Can't reach tower now.",
   ]);
+});
+
+test("a new tab's address bar starts empty, whatever the tab before held, and Ctrl+L keeps what is typed", async () => {
+  const cart = tabOf();
+  const blank = (id: string) => tabOf({ id, url: "about:blank", title: "" });
+  const [first, second] = [blank("b0000new01"), blank("b0000new02")];
+  const ids = [first.id, second.id];
+  const at = computer("studio", [cart], 1, [], (run) => {
+    run.on(browserService.open, () => ({ id: ids.shift() as string }));
+  });
+  let show: (tab: string) => void = () => undefined;
+  const Place = () => {
+    const [tab, setTab] = useState(cart.id);
+    show = setTab;
+    return <BrowsePlace params={{ tab }} client={{} as never} />;
+  };
+  const win = testPeers([at], { views }).window(<Place />, {
+    at: { view: "browse", params: { tab: cart.id } },
+  });
+  await draw(webPages().wrap(win.element));
+  const field = () =>
+    document.querySelector('[aria-label="Address and search"]') as HTMLInputElement;
+  const type = (text: string) =>
+    act(async () => {
+      field().focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+        field(),
+        text,
+      );
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const press = (key: string) =>
+    act(async () => {
+      field().dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, bubbles: true }));
+    });
+  const comes = (tabs: TabView[], tab: string) =>
+    act(async () => {
+      at.run.set(browserService.view, { ...at.view, tabs });
+      show(tab);
+    });
+  await type("half typed");
+  await press("l");
+  expect(field().value).toBe("half typed");
+  await press("t");
+  await comes([cart, first], first.id);
+  expect(field().value).toBe("");
+  expect(document.activeElement).toBe(field());
+  // From one new tab to the next, neither with an address.
+  await type("half typed");
+  await press("t");
+  // Typed before the tab came, it stays.
+  await type("typed since");
+  await comes([cart, first, second], second.id);
+  expect(field().value).toBe("typed since");
 });
