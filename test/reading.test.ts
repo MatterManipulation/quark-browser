@@ -6,6 +6,9 @@ import {
   changes,
   firstView,
   found,
+  naming,
+  nodeNamed,
+  noNames,
   OUT_OF_VIEW,
   pageText,
   subtree,
@@ -70,6 +73,20 @@ test("short refs are numbered once each, never again, and name an element only o
   small.short(3);
   expect(small.node("e1")).toBeUndefined();
   expect(small.node("e3")).toBe(3);
+});
+
+test("what a read shows of a page with more elements than names are kept can be acted on, and other pages' names stay", () => {
+  const [, other] = naming(noNames, "other", (refs) => [refs.short(1)]);
+  const huge = Array.from({ length: 50 }, (_, at): Line => {
+    return { depth: 0, role: "button", label: `"Act ${at}"`, node: 100 + at };
+  });
+  const [first, names] = naming(other, "p", (refs) => firstView(huge, refs, 60), 20);
+  expect(first.lines).toEqual(['e2 button "Act 0"', 'e3 button "Act 1"', 'e4 button "Act 2"']);
+  expect(nodeNamed(names, "p", "e2")).toBe(100);
+  expect(nodeNamed(names, "other", "e1")).toBe(1);
+  // What comes next goes on from the last name shown.
+  const [next] = naming(names, "p", (refs) => viewFrom(huge, refs, first.next as number, 60), 20);
+  expect(next.lines[0]).toBe('e5 button "Act 3"');
 });
 
 test("the first view is what is in view in order: headings, what can be acted on, and its words", () => {

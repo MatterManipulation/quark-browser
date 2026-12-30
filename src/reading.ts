@@ -65,8 +65,19 @@ export function naming<A>(
     },
   };
   const answer = read(refs);
-  if (!added.size) return [answer, before];
-  return [answer, { last, names: new Map([...before.names, ...added].slice(-kept)) }];
+  // Only names the answer shows are given: a huge page names more elements
+  // than are kept, and those shown first would be the first to go.
+  const said = new Set(JSON.stringify(answer)?.match(/\be\d+\b/g));
+  const given = [...added].filter(([, name]) => said.has(name));
+  const newest = given.at(-1)?.[1];
+  if (!newest) return [answer, before];
+  return [
+    answer,
+    {
+      last: Number(newest.slice(1)),
+      names: new Map([...before.names, ...given].slice(-kept)),
+    },
+  ];
 }
 
 /** One page's refs, as a read writes them: an element's short name. */
