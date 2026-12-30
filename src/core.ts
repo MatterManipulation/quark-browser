@@ -1,19 +1,27 @@
 import { Call, Web } from "@matter/sdk/backend";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 /** `work` as Browser's own, whoever's call set it off: Matter binds a web
  * request to the call it is made in and refuses it once that call ended,
  * while what Browser asks of a page (its set-up, its directives, a page put
- * to sleep) outlives the call that caused it. Every request still ends with
- * the fiber that made it. */
+ * to sleep) outlives the call that caused it. Every request but a command
+ * (`toItsEnd`) still ends with the fiber that made it. */
 const asBrowser = <A, E, R>(work: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   Effect.updateContext(
     work,
     // Without the call, which `work` never needed: its type says so.
     (context: Context.Context<R>) => Context.omit(Call)(context) as Context.Context<R>,
   );
+
+/** `command` sent, and waited for only while its sender does. Matter carries
+ * a command out to its end, and hears nothing else until then once asked to
+ * stop it: a press given up as its dialog opened would hold up that dialog's
+ * own answer, which the press waits for. */
+const toItsEnd = <A, E, R>(command: Effect.Effect<A, E, R>) =>
+  command.pipe(Effect.forkDetach({ startImmediately: true }), Effect.flatMap(Fiber.join));
 
 /** Matter's thin web core as Browser's pages use it: it makes pages, sends
  * them DevTools commands against the revision Browser last saw, applies the
@@ -27,7 +35,7 @@ export class PageCore extends Context.Service<PageCore, typeof Web.Service>()("@
       return PageCore.of({
         create: (profile) => asBrowser(web.create(profile)),
         clearProfile: (profile) => asBrowser(web.clearProfile(profile)),
-        dispatch: (handle, dispatch) => asBrowser(web.dispatch(handle, dispatch)),
+        dispatch: (handle, dispatch) => toItsEnd(asBrowser(web.dispatch(handle, dispatch))),
         configure: (handle, directives) => asBrowser(web.configure(handle, directives)),
         answer: (id, answer) => asBrowser(web.answer(id, answer)),
         cancelDownload: (id) => asBrowser(web.cancelDownload(id)),
