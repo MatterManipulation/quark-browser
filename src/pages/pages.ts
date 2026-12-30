@@ -6,6 +6,7 @@
 import type { CallAgentChange, WebDirectives, WebHandle, WebProfile } from "@matter/sdk";
 import { Agents as MatterAgents, Person, Quark } from "@matter/sdk/backend";
 import * as Context from "effect/Context";
+import type * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FiberHandle from "effect/FiberHandle";
 import * as FiberMap from "effect/FiberMap";
@@ -29,6 +30,7 @@ import { needsToOpen } from "./consent.js";
 import { consentToOpen } from "./enter.js";
 import { gone, heard } from "./heard.js";
 import {
+  answersAllow,
   answersChanged,
   configure,
   type DownloadsBy,
@@ -36,6 +38,7 @@ import {
   type Inner,
   need,
   pageState,
+  siteKey,
 } from "./inner.js";
 import type { AgentActor, PageEvent, WebAgent, WebDriver, WebOpening } from "./model.js";
 import { makeOperations } from "./operations.js";
@@ -210,7 +213,8 @@ const changes = (inner: Inner, handle: WebHandle) =>
 
 /** The person's answer about a site, as Sites gives it: allowed or
  * blocked from now on, or forgotten (`undefined`), so the site is asked
- * about again. What stood on their answers ends before this answers. */
+ * about again. What stood on an answer that allows no more ends before this
+ * answers. */
 const answer = (
   inner: Inner,
   profile: string,
@@ -221,7 +225,13 @@ const answer = (
   (allowed === undefined
     ? inner.grants.forget(profile, site, kind)
     : inner.grants.set(profile, site, kind, allowed)
-  ).pipe(Effect.andThen(answersChanged(inner)));
+  ).pipe(
+    Effect.andThen(
+      allowed
+        ? answersAllow(inner, kind === "agents" ? siteKey(profile, site) : undefined)
+        : answersChanged(inner),
+    ),
+  );
 
 /** Clears a profile's data in Matter, and the person's answers about its
  * sites: answers that couldn't be forgotten fail the clearing, since what the
@@ -244,6 +254,7 @@ const make = Effect.gen(function* () {
     agents: yield* makeAgents,
     surfaces: yield* Ref.make<ReadonlyMap<WebHandle, Surface>>(new Map()),
     opening: yield* FiberSet.make(),
+    siteCards: yield* Ref.make<ReadonlyMap<Deferred.Deferred<void>, string>>(new Map()),
     events: yield* Effect.acquireRelease(PubSub.bounded<PageEvent>(EVENTS_HELD), PubSub.shutdown),
     theme: yield* Ref.make<{ readonly backdrop?: string }>({}),
     downloads: yield* Ref.make<DownloadsBy>(new Map()),

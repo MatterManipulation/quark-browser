@@ -510,6 +510,78 @@ it.effect(
 );
 
 it.effect(
+  "Always allow for one site ends nothing of other agents: their card stays up and answers, and what they do goes on",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const [one, two, three] = [
+        agent("decides"),
+        agent("decides", "agent-two"),
+        agent("own", "agent-three"),
+      ];
+      const page = yield* r.made();
+      const held = yield* holdDirectives(r);
+      const acting = yield* Effect.forkChild(r.calling(three, r.pages.act(page, click(), three)));
+      yield* held.started;
+      const opening = yield* Effect.forkChild(r.opening(two, "https://b.test/"));
+      const waiting = yield* r.card;
+      const other = yield* Effect.forkChild(r.opening(one, "https://c.test/"));
+      yield* r.answer(yield* r.card, "alternative");
+      yield* held.release;
+      yield* through(Fiber.join(other));
+      yield* through(Fiber.join(acting));
+      expect(r.core.page(page).clicked).toEqual([BUTTON]);
+      expect(waiting.closed).toBe(false);
+      yield* r.answer(waiting, "confirmed");
+      yield* through(Fiber.join(opening));
+      expect(yield* r.answered(B)).toBeUndefined();
+    }),
+);
+
+it.effect(
+  "Always allow closes the other cards about that site at once, and their agents ask anew: one since told to ask does nothing unasked",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const [one, two] = [agent("decides"), agent("decides", "agent-two")];
+      const handle = yield* r.made();
+      const first = yield* Effect.forkChild(r.opening(one));
+      const card = yield* r.card;
+      const opening = yield* Effect.forkChild(codeOf(r.opening(two)));
+      const acting = yield* Effect.forkChild(
+        codeOf(r.calling(two, r.pages.act(handle, click(), two))),
+      );
+      const others = [yield* r.card, yield* r.card];
+      yield* r.agentChanged({ agent: "agent-two", access: "asks" });
+      yield* r.answer(card, "alternative");
+      yield* through(Fiber.join(first));
+      expect(yield* through(Fiber.join(opening))).toBe("WEB_PAGE_CHANGED");
+      expect(yield* through(Fiber.join(acting))).toBe("WEB_PAGE_CHANGED");
+      expect(others.map((each) => each.closed)).toEqual([true, true]);
+      expect(r.core.pages.size).toBe(2);
+      expect(r.core.inputs()).toEqual([]);
+      // One that decides goes on unasked when it tries again.
+      yield* through(r.opening(agent("decides", "agent-three")));
+      expect(r.asked).toHaveLength(3);
+    }),
+);
+
+it.effect("a card is closed by Always allow for its site however soon it comes after it", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const opening = yield* Effect.forkChild(codeOf(r.opening(agent("decides"))));
+    const card = yield* r.card;
+    yield* r.pages.answer(PROFILE.id, B, "agents", true);
+    yield* r.pages.answer("7a2d3b5f-2c8e-4d4b-8f3a-1b2c3d4e5f60", A, "agents", true);
+    yield* r.pages.answer(PROFILE.id, A, "camera", true);
+    expect(card.closed).toBe(false);
+    yield* r.pages.answer(PROFILE.id, A, "agents", true);
+    expect(yield* Fiber.join(opening)).toBe("WEB_PAGE_CHANGED");
+    expect(card.closed).toBe(true);
+  }),
+);
+
+it.effect(
   "an agent gone while Matter makes the page it opened gets no page: nothing loads for it",
   () =>
     Effect.gen(function* () {
