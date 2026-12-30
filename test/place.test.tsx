@@ -74,6 +74,67 @@ test("only a window that draws pages says it is open: one away from Browser's co
   ]);
 });
 
+test("Browser comes back to the tab it left, as from History, and to the first once that one closed", async () => {
+  const [first, second, third] = ["b0000left1", "b0000left2", "b0000left3"].map((id) =>
+    tabOf({ id, title: id, url: `https://${id}.test/` }),
+  ) as [TabView, TabView, TabView];
+  const address = () =>
+    document.querySelector<HTMLInputElement>("[aria-label='Address and search']")?.value;
+  const leave = async () => {
+    await act(async () => root?.unmount());
+    root = undefined;
+  };
+  await windowOver([computer("studio", [first, second, third])], second.id);
+  expect(address()).toBe(second.url);
+  // History takes the tabs' place in the window; Back to Browser names no tab.
+  await leave();
+  await windowOver([computer("studio", [first, second, third])]);
+  expect(address()).toBe(second.url);
+  await leave();
+  await windowOver([computer("studio", [first, third])]);
+  expect(address()).toBe(first.url);
+  // A tab the place names is the one shown.
+  await leave();
+  await windowOver([computer("studio", [first, second, third])], third.id);
+  expect(address()).toBe(third.url);
+});
+
+test("each computer's Browser comes back to its own tab", async () => {
+  // The same tabs' IDs on both, as a copied Browser has.
+  const [first, second] = ["b0000both1", "b0000both2"].map((id) =>
+    tabOf({ id, title: id, url: `https://${id}.test/` }),
+  ) as [TabView, TabView];
+  const shows = async (name: string, tab?: string) => {
+    await act(async () => root?.unmount());
+    root = undefined;
+    await windowOver([computer(name, [first, second])], tab);
+    return document.querySelector<HTMLInputElement>("[aria-label='Address and search']")?.value;
+  };
+  expect(await shows("attic", second.id)).toBe(second.url);
+  expect(await shows("cellar")).toBe(first.url);
+  expect(await shows("attic")).toBe(second.url);
+});
+
+test("come back to a tab its place doesn't name, the window goes on to its neighbour as it closes elsewhere", async () => {
+  const [first, second, third] = ["b0000next1", "b0000next2", "b0000next3"].map((id) =>
+    tabOf({ id, title: id, url: `https://${id}.test/` }),
+  ) as [TabView, TabView, TabView];
+  const all = [first, second, third];
+  await windowOver([computer("studio", all)], second.id);
+  await act(async () => root?.unmount());
+  root = undefined;
+  const studio = computer("studio", all);
+  const { win } = await windowOver([studio]);
+  expect(win.navigationRequests).toEqual([]);
+  // An agent closes it: on to the next one, not to the first.
+  await act(async () =>
+    studio.run.set(browserService.view, { ...studio.view, tabs: [first, third] } as never),
+  );
+  expect(win.navigationRequests).toEqual([
+    expect.objectContaining({ view: "browse", params: { tab: third.id } }),
+  ]);
+});
+
 test("away, with no window on its computer to draw it, a page on its way says it loads once Browser is open there, and nothing spins", async () => {
   const loading = tabOf({ state: { state: "loading" } as TabView["state"] });
   await windowOver([{ ...computer("studio", [loading], 0), here: false }]);

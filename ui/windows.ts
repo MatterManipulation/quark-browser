@@ -10,3 +10,8 @@ export function useWindowId() {
   const [id] = useState(() => `w${++made}`);
   return id;
 }
+
+/** The tab that was in front last in each computer's Browser (its `On`), for as
+ * long as Matter's page lives: coming back to the tabs, as from History, names
+ * none. */
+export const left = new Map<string | undefined, string>();

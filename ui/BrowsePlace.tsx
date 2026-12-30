@@ -6,6 +6,7 @@ import { problemOf } from "@matter/sdk";
 import type { PlaceProps } from "@matter/sdk/window";
 import {
   useCall,
+  useComputer,
   useHere,
   useLive,
   useMatterVariables,
@@ -58,7 +59,7 @@ import {
 import { cardAway, TabCard } from "./TabCard.js";
 import { TabStrip } from "./TabStrip.js";
 import type { views } from "./views.js";
-import { useWindowId } from "./windows.js";
+import { left, useWindowId } from "./windows.js";
 
 /** What failed, as the window says it. */
 type Problem = ReturnType<typeof problemOf>;
@@ -142,7 +143,11 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
     waiting.has(tab.id) ? { ...tab, state: { state: "ready" as const } } : tab,
   );
   const profiles = view?.profiles ?? [];
-  const front: TabView | undefined = tabs.find((tab) => tab.id === params.tab) ?? tabs[0];
+  const on = useComputer()?.on;
+  const front: TabView | undefined =
+    tabs.find((tab) => tab.id === params.tab) ??
+    tabs.find((tab) => tab.id === left.get(on)) ??
+    tabs[0];
   const awayPlace = useAwayPlace(front);
   // The page drawn is the person's own view: what the tab's page does there is no word of it.
   const { view: shownView } = awayPlace;
@@ -228,12 +233,13 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   // The tab in front closed elsewhere (an agent closed its own, another
   // window closed it): the window goes on to its neighbour and says so, so
   // Matter's record of the window names a tab that is there.
-  const before = useRef(tabs);
+  const before = useRef({ tabs, front: front?.id });
   useEffect(() => {
-    const gone = goneFront(before.current, tabs, params.tab);
-    before.current = tabs;
+    // Back from History, the place names no tab: the one that was in front.
+    const gone = goneFront(before.current.tabs, tabs, params.tab ?? before.current.front);
+    before.current = { tabs, front: front?.id };
     if (gone) navigate("browse", gone);
-  }, [tabs, params.tab, navigate]);
+  }, [tabs, params.tab, front?.id, navigate]);
 
   const openTab = async (input: { profile?: string; url?: string } = {}) => {
     setProblem(undefined);
@@ -263,6 +269,9 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
 
   // A restored tab makes its page as it comes into view.
   const frontId = front?.id;
+  useEffect(() => {
+    if (frontId) left.set(on, frontId);
+  }, [on, frontId]);
   const asleep = front?.state.state === "asleep" && front.url !== "about:blank";
   useEffect(() => {
     if (frontId && asleep && !viewed) void wakeCall.run({ id: frontId }).catch(failed);
