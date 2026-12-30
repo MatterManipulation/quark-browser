@@ -27,6 +27,7 @@ globalThis.ResizeObserver ??= class {
 let root: Root | undefined;
 afterEach(() => {
   act(() => root?.unmount());
+  vi.useRealTimers();
   document.body.replaceChildren();
   root = undefined;
 });
@@ -245,6 +246,56 @@ test("a tab's page on a phone says Browser isn't on screen there when a page tha
   }
 });
 
+test("a tab's page on a phone says so when its picture couldn't be taken, whatever the reason", async () => {
+  const studio = computer("studio", [tabOf({ handle: "h1" })], 1);
+  studio.run.fail(browserService.picture, {
+    code: "RESULT_TOO_LARGE",
+    message: "picture answered 5000 KB; at most 4096 KB goes through.",
+  });
+  studio.run.set(browserService.watch, true, { id: "babcdef01" });
+  await draw([studio], page(studio));
+  expect(document.querySelector(".browser-phone-unpictured")?.textContent).toBe(
+    "SIts picture couldn't be taken.",
+  );
+});
+
+test("a tab's picture on a phone is taken at most every 3 seconds while an agent's steps keep coming, and once after the last", async () => {
+  vi.useFakeTimers();
+  const studio = computer("studio", []);
+  const taken = () => studio.run.callsOf(browserService.picture).length;
+  studio.run.on(browserService.picture, () => ({ png: `${taken()}` }));
+  studio.run.set(browserService.watch, true, { id: "babcdef01" });
+  const step = async (at: number) => {
+    const tab = tabOf({ handle: "h1", ...agents, log: [{ at, text: "Clicked" }] });
+    await draw([studio], page({ ...studio, view: { ...studio.view, windows: 1, tabs: [tab] } }));
+  };
+  const wait = (ms: number) => act(async () => vi.advanceTimersByTime(ms));
+  await step(0);
+  expect(taken()).toBe(1);
+  // Ten seconds of a step each half second.
+  for (let at = 1; at <= 20; at++) {
+    await wait(500);
+    await step(at);
+  }
+  expect(taken()).toBe(4);
+  await wait(3_000);
+  expect(taken()).toBe(5);
+  await wait(60_000);
+  expect(taken()).toBe(5);
+  // One still on its way is waited for, never begun again.
+  let come = (_: { png: string }) => {};
+  studio.run.on(browserService.picture, () => new Promise((done) => (come = done)));
+  await step(21);
+  await wait(0);
+  expect(taken()).toBe(6);
+  await step(22);
+  await wait(10_000);
+  expect(taken()).toBe(6);
+  await act(async () => come({ png: "late" }));
+  await wait(0);
+  expect(taken()).toBe(7);
+});
+
 test("a tab's page on a phone never says a page is open that waits for Browser to open there", async () => {
   const studio = computer("studio", [tabOf({ handle: "h1", state: { state: "loading" } })]);
   await draw([studio], <BrowsePlace params={{ tab: "babcdef01" }} client={testClient()} />);
@@ -366,6 +417,59 @@ test("a page's question is answered from the phone, in the site's name", async (
     { id: "babcdef01", accept: true, text: "Ada", press: true },
     { id: "babcdef01", accept: false, press: true },
   ]);
+});
+
+test("a picture that comes once its tab moved on never stands for the page after it", async () => {
+  vi.useFakeTimers();
+  const studio = computer("studio", []);
+  let come = (_: { png: string }) => {};
+  studio.run.on(browserService.picture, () => new Promise((done) => (come = done)));
+  studio.run.set(browserService.watch, true, { id: "babcdef01" });
+  const at = (visit: number) => {
+    const tab = tabOf({ handle: "h1", visit });
+    return draw([studio], page({ ...studio, view: { ...studio.view, windows: 1, tabs: [tab] } }));
+  };
+  await at(1);
+  await at(2);
+  await act(async () => come({ png: "one" }));
+  studio.run.fail(browserService.picture, { code: "WEB_FAILED", message: "Not in time." });
+  await act(async () => vi.advanceTimersByTime(3_000));
+  expect(document.querySelector(".browser-phone-picture")).toBeNull();
+  expect(document.querySelector(".browser-phone-unpictured")?.textContent).toBe(
+    "SBrowser isn't on screen on studio.",
+  );
+});
+
+test("a page's prompt on a phone starts empty, whatever was typed in the one before and cancelled", async () => {
+  const studio = computer("studio", []);
+  studio.run.on(browserService.answerDialog, () => undefined);
+  const asks = (over: Partial<TabView>) =>
+    draw([studio], page({ ...studio, view: { ...studio.view, tabs: [tabOf(over)] } }));
+  const field = () => document.querySelector<HTMLInputElement>("[role=dialog] input");
+  const type = (text: string) =>
+    act(async () => {
+      const input = field();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, text);
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const pin = { kind: "prompt", message: "Your PIN?" } as const;
+  await asks({ dialog: pin });
+  await type("1234");
+  // The tab's view comes anew as they type: what they typed stays.
+  await asks({ dialog: { ...pin }, title: "Bank" });
+  expect(field()?.value).toBe("1234");
+  await press("Cancel");
+  // The same question at once, with nothing seen between, and once the first has gone.
+  await asks({ dialog: { ...pin } });
+  expect(field()?.value).toBe("");
+  await type("1234");
+  await asks({});
+  await asks({ dialog: { ...pin } });
+  expect(field()?.value).toBe("");
+  await type("1234");
+  // Another site's, with nothing seen between the two.
+  await asks({ url: "https://other.test/", visit: 2, dialog: { ...pin } });
+  expect(field()?.value).toBe("");
 });
 
 test("a phone says why a tab's page isn't there: on its way, failed, or its computer offline", () => {

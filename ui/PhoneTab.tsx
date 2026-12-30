@@ -15,7 +15,7 @@ import {
   WindowActions,
   WindowDock,
 } from "@matter/ui";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { siteName, siteOf, titleOf } from "../src/addresses.js";
 import { browserService, settings } from "../src/service.js";
 import type { BrowserView, TabView } from "../src/view.js";
@@ -237,11 +237,15 @@ export function standing(
   return `Open in Matter on ${where}${profile ? `, in ${profile}` : ""}.`;
 }
 
+/** While an agent's steps keep coming, its page is pictured no more often. */
+const PICTURE_PACE_MS = 3_000;
+
 /** The page as its computer draws it now, taken again as the page moves on or
- * an agent acts in it. With none of Browser's windows open there it is the
- * last one taken here, or its site's mark, which says so where the page is
- * open but Matter can't picture it: Browser's window there is put away, or
- * `closed` while the page stays awake, as one that plays sound does. */
+ * an agent acts in it, and once after the last of its steps. With none of
+ * Browser's windows open there it is the last one taken here, or its site's
+ * mark, which says so where the page is open but Matter can't picture it:
+ * Browser's window there is put away, or `closed` while the page stays awake,
+ * as one that plays sound does. */
 function Picture({
   tab,
   where,
@@ -258,27 +262,43 @@ function Picture({
   const picture = useRead(browserService.picture, drawn ? { id: tab.id } : undefined);
   const { again } = picture;
   const now = `${tab.visit} ${tab.log.at(-1)?.at}`;
-  const [of, setOf] = useState(now);
+  // What the picture was asked for: it may come once the page moved on.
+  const [of, setOf] = useState({ now, visit: tab.visit });
+  const asked = useRef(Date.now());
+  // Asked again, one on its way would begin anew: it comes first.
+  const coming = picture.kind === "loading";
   useEffect(() => {
-    if (of === now) return;
-    setOf(now);
+    if (of.now === now) return;
     // One not drawn meanwhile is read anew as it is.
-    if (drawn) again();
-  }, [drawn, of, now, again]);
+    if (!drawn) return setOf({ now, visit: tab.visit });
+    if (coming) return;
+    const due = setTimeout(
+      () => {
+        asked.current = Date.now();
+        setOf({ now, visit: tab.visit });
+        again();
+      },
+      asked.current + PICTURE_PACE_MS - Date.now(),
+    );
+    return () => clearTimeout(due);
+  }, [drawn, of, now, tab.visit, coming, again]);
   const [last, setLast] = useState<{ png: string; visit: number }>();
   const taken = picture.kind === "ready" ? picture.value.png : undefined;
-  if (taken && taken !== last?.png) setLast({ png: taken, visit: tab.visit });
+  if (taken && taken !== last?.png) setLast({ png: taken, visit: of.visit });
   // Another page's picture stays only while this one's is on its way.
   if (!last || (last.visit !== tab.visit && picture.kind === "failed")) {
     // A page's own dialog holds it too, and is asked here itself.
-    const untaken =
-      picture.kind === "failed" && picture.problem.code === "WEB_FAILED" && !tab.dialog;
+    const untaken = picture.kind === "failed" && !tab.dialog ? picture.problem.code : undefined;
     // With no window to draw it, none is asked for, so none fails.
-    const away = untaken || (closed && open && !drawn);
+    const away = untaken === "WEB_FAILED" || (closed && open && !drawn);
     return (
       <div className="browser-phone-unpictured">
         <SiteMark tab={tab} />
-        {away && <p>Browser isn't on screen on {where}.</p>}
+        {away ? (
+          <p>Browser isn't on screen on {where}.</p>
+        ) : (
+          untaken && <p>Its picture couldn't be taken.</p>
+        )}
       </div>
     );
   }
@@ -352,18 +372,28 @@ export function Asked({ tab }: { tab: TabView }) {
   const answering = useCall(browserService.answerDialog);
   const dialog = tab.driver.kind === "agent" ? undefined : tab.dialog;
   const [typed, setTyped] = useState<string>();
+  // Each dialog starts empty: what was typed in one is never the next one's.
+  const asks = dialog && [tab.visit, dialog.kind, dialog.message, dialog.defaultText].join("\n");
+  const [of, setOf] = useState(asks);
+  if (of !== asks) {
+    setOf(asks);
+    setTyped(undefined);
+  }
   if (!dialog) return null;
   const site = siteOf(tab.url);
   const says = `${site ? siteName(site) : "This page"} says`;
   const leave = dialog.kind === "beforeunload";
   const text = typed ?? dialog.defaultText ?? "";
   const answer = (accept: boolean) =>
-    void answering.run({
-      id: tab.id,
-      accept,
-      ...(accept && dialog.kind === "prompt" ? { text } : {}),
-      press: true,
-    });
+    void answering
+      .run({
+        id: tab.id,
+        accept,
+        ...(accept && dialog.kind === "prompt" ? { text } : {}),
+        press: true,
+      })
+      // A page may ask the same again before this one is seen to go.
+      .then(({ ok }) => ok && setTyped(undefined));
   return (
     <ModalBackdrop onClose={() => answer(false)}>
       <ModalPanel
