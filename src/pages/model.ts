@@ -165,9 +165,6 @@ export interface PageState {
   loading: boolean;
   /** It still loads, but agents read and act on it as it is. */
   usable?: true;
-  /** It goes elsewhere, whose server hasn't answered: Chromium holds what is
-   * asked of the page until it does. */
-  starting?: true;
   canGoBack: boolean;
   canGoForward: boolean;
   zoom: number;
@@ -288,18 +285,14 @@ export interface WebSnapshot {
 export type WebNavigated =
   | { outcome: "page"; url: string; title: string; status?: number }
   | { outcome: "download"; name: string; url: string }
-  /** Nothing came in the page's place: the page held it. */
-  | { outcome: "stayed"; url: string }
-  /** Its server hasn't answered yet: the navigation goes on, and the page stays until it does. */
-  | { outcome: "coming"; url: string };
+  /** Nothing came in the page's place: the page held it, or nothing answered. */
+  | { outcome: "stayed"; url: string };
 
 /** What an action did: where the page is after it. */
 export interface WebActed {
   url: string;
   navigated: boolean;
   settled: boolean;
-  /** The page it led to is still on its way: its server hasn't answered. */
-  coming?: true;
   /** A window of its own the page opened as it was acted on (a sign-in, say), which only the person can use. */
   window?: { url: string };
   /** A prompt the page asked as it was acted on, which got no answer. */

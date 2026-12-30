@@ -47,7 +47,7 @@ export interface Facts {
   readonly url: string;
   readonly title: string;
   readonly loading: boolean;
-  /** It still loads, and has for long enough to be read and acted on as it is (`usableIn`). */
+  /** It still loads, and is read and acted on as it is (`USABLE`). */
   readonly usable?: true;
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
@@ -83,8 +83,8 @@ export interface PageRecord {
   readonly driver: WebDriver;
   /** Whom the page's own navigations, popups and downloads are held to. */
   readonly holder: WebHolder;
-  /** Where a page that hasn't come goes once its guest is set up, until one
-   * commits or nothing comes: a guest drawn anew meanwhile goes there too. */
+  /** Where the page goes once its guest is set up, until it commits there
+   * (or fails to): a guest drawn anew meanwhile goes there too. */
   readonly pending?: string;
   /** The page's requests Matter holds for an answer, oldest first. */
   readonly asks: readonly WebRequestOfPage[];
@@ -133,11 +133,8 @@ export interface Surface {
   readonly changes: FiberSet.FiberSet;
   /** The set-up of the guest drawn now. */
   readonly settingUp: FiberHandle.FiberHandle;
-  /** The navigation the page is carrying out (where it was meant to go, the
-   * person's or an agent's): the latest alone. */
+  /** The person's navigation the page is carrying out: the latest alone. */
   readonly going: FiberHandle.FiberHandle;
-  /** What makes the document shown `usable`, while it goes on loading. */
-  readonly loads: FiberHandle.FiberHandle;
   /** The cards of the page's own requests, by request. */
   readonly cards: FiberMap.FiberMap<string>;
   readonly happened: PubSub.PubSub<Happening>;
@@ -159,13 +156,6 @@ export const laidOutAt = (record: PageRecord, size: PageSize | undefined): PageR
 
 /** Whether a page is still to come: it loads, and isn't `usable` yet. */
 export const coming = (page: Pick<Facts, "loading" | "usable">) => page.loading && !page.usable;
-
-/** The page once nothing comes in its place. */
-export const stays = ({ pending: _pending, ...record }: PageRecord): PageRecord => ({
-  ...record,
-  starting: false,
-  facts: { ...record.facts, loading: false },
-});
 
 /** The record once `holds` is true of it. */
 export const until = (surface: Surface, holds: (record: PageRecord) => boolean) =>
@@ -200,16 +190,16 @@ export const during = <A, E, R>(
 /** Ends what stood on the page not being touched: every change and consent card. */
 export const endChanges = (surface: Surface) => FiberSet.clear(surface.changes);
 
-/** Ends everything that stood on who drives the page. A navigation not sent
- * yet goes no further; one on its way comes whoever drives, and is heard out,
- * so that it failed shows on the page. */
+/** Ends everything that stood on who drives the page. */
 export const endDrive = (surface: Surface) =>
-  Effect.gen(function* () {
-    yield* FiberSet.clear(surface.reads);
-    yield* FiberSet.clear(surface.changes);
-    const { starting, pending } = yield* SubscriptionRef.get(surface.record);
-    if (!starting && !pending) yield* FiberHandle.clear(surface.going);
-  });
+  Effect.all(
+    [
+      FiberSet.clear(surface.reads),
+      FiberSet.clear(surface.changes),
+      FiberHandle.clear(surface.going),
+    ],
+    { discard: true },
+  );
 
 /** A page as Browser's tabs read it. */
 /** How the page is drawn now (`src/drawn.ts`). */
@@ -244,7 +234,6 @@ export function stateOf(record: PageRecord, denied: (url: string) => boolean): P
     ...(facts.favicon ? { favicon: facts.favicon } : {}),
     loading: facts.loading,
     ...(facts.usable ? { usable: true as const } : {}),
-    ...(record.starting ? { starting: true as const } : {}),
     canGoBack: facts.canGoBack,
     canGoForward: facts.canGoForward,
     zoom: core?.zoom ?? 1,

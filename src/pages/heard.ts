@@ -10,12 +10,12 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FiberHandle from "effect/FiberHandle";
 import * as FiberMap from "effect/FiberMap";
-import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { heard as mirrored, newDocument, newGuest } from "../devtools/mirror.js";
+import { fetching, heard as mirrored, newDocument, newGuest } from "../devtools/mirror.js";
 import { whereabouts } from "../devtools/reads.js";
+import { contentQuiet } from "../devtools/steps.js";
 import { menuOf } from "../menu.js";
 import { downloadBy, driverAfter } from "../policy.js";
 import { shortcutOf } from "../shortcuts.js";
@@ -31,7 +31,7 @@ import {
 import type { WebDownload, WebOpening } from "./model.js";
 import { inspected, recordingEnded } from "./recording.js";
 import { asked, requestEnded, syncCards } from "./requests.js";
-import { coming, endChanges, endDrive, type PageRecord, type Surface, stays } from "./surface.js";
+import { coming, endChanges, endDrive, type PageRecord, type Surface } from "./surface.js";
 
 /** New tabs one page may ask for in a stretch of time; past that it is refused. */
 const OPENS = { count: 5, perMs: 10_000 };
@@ -63,33 +63,56 @@ const learn = (inner: Inner, surface: Surface) =>
     yield* Effect.forkIn(readScale(link, surface).pipe(Effect.ignore), surface.scope);
   }).pipe(Effect.ignore);
 
-/** How long agents wait for a page that goes on loading (a picture that never
- * answers, a stream): from its commit, and once its document is parsed, as
- * long as an action waits for the page it led to. */
-const USABLE = { committedMs: 15_000, parsedMs: 3_000 };
+/** When agents read and act on a page that goes on loading (a picture that
+ * never answers, a stream): once its document is parsed and has gone
+ * `quietMs` without new content or a request for data, from `parsedMs` on, and
+ * whatever it does `committedMs` after it came. */
+const USABLE = { parsedMs: 3_000, quietMs: 500, committedMs: 15_000 };
 
-/** In `ms`, a page that still loads is `usable`, its title read first, as at a
- * load's end. One that has loaded by then is left as it is. */
-const usableIn = (inner: Inner, surface: Surface, ms: number) =>
-  FiberHandle.run(
-    surface.loads,
-    Effect.gen(function* () {
-      yield* Effect.sleep(ms);
-      if (!coming((yield* SubscriptionRef.get(surface.record)).facts)) return;
-      yield* learn(inner, surface);
-      yield* SubscriptionRef.updateSome(surface.record, (record) =>
-        coming(record.facts)
-          ? Option.some({ ...record, facts: { ...record.facts, usable: true as const } })
-          : Option.none(),
-      );
-    }),
+/** Whether the page shown now goes on loading for `ms`, with nothing else on its way. */
+const stillLoads = (surface: Surface, doc: string | undefined, ms: number) =>
+  Effect.gen(function* () {
+    yield* Effect.sleep(ms);
+    if ((yield* Ref.get(surface.mirror)).loaded) return false;
+    const { starting, facts } = yield* SubscriptionRef.get(surface.record);
+    return facts.doc === doc && !starting && coming(facts);
+  });
+
+/** The page is `usable`, its title read first, as at a load's end. */
+const usable = (inner: Inner, surface: Surface, doc: string | undefined) =>
+  learn(inner, surface).pipe(
+    Effect.andThen(
+      change(surface, (record) =>
+        record.facts.doc === doc && !record.starting
+          ? { ...record, facts: { ...record.facts, usable: true as const } }
+          : record,
+      ),
+    ),
   );
+
+/** Watches a page once its document is parsed, while it goes on loading. */
+const parsed = (inner: Inner, surface: Surface) =>
+  Effect.gen(function* () {
+    const { core, facts } = yield* SubscriptionRef.get(surface.record);
+    const link = ownLink(inner, surface, core?.revision ?? "");
+    let wait = USABLE.parsedMs - USABLE.quietMs;
+    // Whether the stretch watched began with no data on its way.
+    let calm = false;
+    while (yield* stillLoads(surface, facts.doc, wait)) {
+      wait = USABLE.quietMs;
+      const fetches = fetching(yield* Ref.get(surface.mirror));
+      const quiet =
+        !fetches && (yield* contentQuiet(link).pipe(Effect.catch(() => Effect.succeed(false))));
+      if (quiet && calm) return yield* usable(inner, surface, facts.doc);
+      calm = !fetches;
+    }
+  });
 
 /** Matter's word on a page. A guest drawn anew is blank, as moving a surface
  * loads it again: it is set up, and goes back where the page was. */
 const coreSaid = (inner: Inner, surface: Surface, core: WebSurfaceState) =>
   Effect.gen(function* () {
-    const { core: was, pending } = yield* SubscriptionRef.get(surface.record);
+    const was = (yield* SubscriptionRef.get(surface.record)).core;
     const anew = core.attached && !was?.attached;
     const docChanged = !!was && was.document !== core.document;
     // Reset mirror and directives before publishing `core.attached: true` so a
@@ -118,12 +141,7 @@ const coreSaid = (inner: Inner, surface: Surface, core: WebSurfaceState) =>
       };
     });
     if (core.attached) yield* setUpIfNeeded(inner, surface);
-    else {
-      yield* FiberHandle.clear(surface.settingUp);
-      yield* FiberHandle.clear(surface.loads);
-      // The next guest goes there once it is set up, never before.
-      if (pending) yield* FiberHandle.clear(surface.going);
-    }
+    else yield* FiberHandle.clear(surface.settingUp);
   });
 
 const committed = (record: PageRecord, url: string, document: string | undefined): PageRecord => {
@@ -152,19 +170,20 @@ const navigation = (
   event: Extract<WebEvent, { type: "navigation" }>,
 ) =>
   Effect.gen(function* () {
-    if (event.phase !== "commit") {
-      yield* FiberHandle.clear(surface.loads);
-      return yield* change(surface, (record) => ({
+    if (event.phase !== "commit")
+      return yield* change(surface, ({ facts: { usable: _usable, ...facts }, ...record }) => ({
         ...record,
         starting: true,
-        facts: { ...record.facts, loading: true },
+        facts: { ...facts, loading: true },
       }));
-    }
     yield* Ref.update(surface.mirror, newDocument);
     yield* change(surface, (record) => committed(record, event.url, event.document));
     yield* configure(inner, surface);
     yield* Effect.forkIn(learn(inner, surface), surface.scope);
-    yield* usableIn(inner, surface, USABLE.committedMs);
+    yield* stillLoads(surface, event.document, USABLE.committedMs).pipe(
+      Effect.flatMap((loads) => (loads ? usable(inner, surface, event.document) : Effect.void)),
+      Effect.forkIn(surface.scope),
+    );
   });
 
 /** The person's own input in the page takes it over at once: a press, a tap
@@ -259,8 +278,9 @@ const downloading = (inner: Inner, surface: Surface | undefined, download: CoreD
       // A navigation that turned out to be a download commits nothing: the
       // page stays as it was, and whoever waits on it hears what it became.
       yield* change(surface, ({ goingFor, ...record }) => ({
-        ...(record.starting ? stays(record) : record),
+        ...record,
         ...(goingFor && !first ? { goingFor } : {}),
+        ...(record.starting ? { starting: false, facts: { ...record.facts, loading: false } } : {}),
       }));
       if (first) yield* PubSub.publish(surface.happened, { kind: "download", name: download.name });
     }
@@ -280,17 +300,21 @@ const devtools = (inner: Inner, surface: Surface, event: Extract<WebEvent, { typ
     // `surface.record` is notified only when dialog, passkey, or fullscreen changes.
     yield* updateMirror(surface, (mirror) => mirrored(mirror, event.method, params, now));
     if (event.method === "Page.domContentEventFired")
-      return yield* usableIn(inner, surface, USABLE.parsedMs);
+      return yield* Effect.asVoid(Effect.forkIn(parsed(inner, surface), surface.scope));
     const { mainFrame, loaded } = yield* Ref.get(surface.mirror);
     const stopped = event.method === "Page.frameStoppedLoading" && params?.frameId === mainFrame;
     if (!stopped && event.method !== "Page.loadEventFired") return;
     const { starting, facts } = yield* SubscriptionRef.get(surface.record);
     // Where it was going came to nothing: the page it shows stays.
-    if (stopped && starting) return yield* change(surface, stays);
+    if (stopped && starting)
+      return yield* change(surface, (record) => ({
+        ...record,
+        starting: false,
+        facts: { ...record.facts, loading: false },
+      }));
     // Said right after the load event too, which it adds nothing to; with none
     // before it, the connection dropped midway.
     if (stopped && loaded) return;
-    yield* FiberHandle.clear(surface.loads);
     // The main frame's load ended: its title and history are read, and only
     // then is it loaded, so whoever waits for the load reads its title.
     const { doc } = facts;
@@ -317,8 +341,7 @@ export const gone = (inner: Inner, surface: Surface) =>
     });
     yield* endDrive(surface);
     yield* FiberMap.clear(surface.cards);
-    for (const work of [surface.settingUp, surface.going, surface.loads])
-      yield* FiberHandle.clear(work);
+    yield* FiberHandle.clear(surface.settingUp);
   });
 
 /** The page an event of Matter's is about. */
@@ -348,7 +371,12 @@ const onPage = (
         // Nothing comes in its place: the page is done loading, and whoever
         // waits on it hears where it tried to go.
         if (event.by !== "directive") return;
-        return yield* change(surface, (record) => ({ ...stays(record), blocked: event.url }));
+        return yield* change(surface, (record) => ({
+          ...record,
+          blocked: event.url,
+          starting: false,
+          facts: { ...record.facts, loading: false },
+        }));
       case "input":
         return yield* input(inner, surface, event);
       case "popup":

@@ -48,7 +48,7 @@ import {
 } from "./inner.js";
 import { glance } from "./reading.js";
 import { pageKey, type Reading } from "./reads.js";
-import { actionOf, an, ON_ITS_WAY, PAST, waiting, where } from "./words.js";
+import { actionOf, an, PAST, waiting, where } from "./words.js";
 
 /** What an action did beyond the page it was on, a line each. */
 const beyond = (acted: WebActed) => [
@@ -153,7 +153,6 @@ const answered = Effect.fn(function* (
   acted: WebActed,
 ) {
   const { browser } = inner;
-  if (acted.coming) return [`It led to a page ${ON_ITS_WAY}`, ...beyond(acted)].join("\n");
   const handle = yield* handleOf(inner, input.tab);
   // A dialog the action opened, answered with it when the agent said how.
   const opened = acted.dialog;
@@ -243,7 +242,6 @@ const navigated = Effect.fn(function* (
   const here = where(yield* inner.browser.tab(tab));
   if (reached?.outcome === "stayed")
     return `It stayed at ${here}: nothing came in the page's place within ${COMMIT_MS / 1_000} s. A page that warns before you leave it holds it.`;
-  if (reached?.outcome === "coming") return `The page is ${ON_ITS_WAY}`;
   if (reached?.outcome === "download")
     return `It became a download, ${clip(reached.name, 200)}: the page stayed at ${here}. Status with downloads says where it is.`;
   // A page made here: once it has come and loaded, unless it went on to
@@ -267,7 +265,7 @@ export const navigate = Effect.fn(function* (inner: Inner, input: NavigateInput)
   const to = input.to;
   if (to === "back" || to === "forward" || to === "reload") {
     const reached = yield* browser.pages.navigate(
-      yield* handleOf(inner, input.tab, { going: true }),
+      yield* handleOf(inner, input.tab),
       { kind: to },
       actor,
     );
@@ -325,12 +323,7 @@ export const open = Effect.fn(function* (inner: Inner, input: OpenInput) {
       yield* loaded(inner, id);
       yield* stoppedIn(inner, id);
       return yield* glance(inner, id, `Opened tab ${id}`, actor);
-    }).pipe(
-      // The tab stays, its page on its way: its id is what looks again.
-      Effect.catchTag("WEB_NOT_COME", () =>
-        Effect.succeed(`Opened tab ${id}: its page is ${ON_ITS_WAY}`),
-      ),
-    ),
+    }),
   );
 });
 

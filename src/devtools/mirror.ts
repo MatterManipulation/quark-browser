@@ -126,8 +126,11 @@ export function withoutQuery(url: string): string {
   }
 }
 
-type Params = Readonly<Record<string, unknown>>;
+/** Whether the page waits for data it asked a server for. */
+export const fetching = ({ requests }: Mirror) =>
+  [...requests.values()].some(({ type }) => type === "XHR" || type === "Fetch");
 
+type Params = Readonly<Record<string, unknown>>;
 const DIALOG_KINDS = ["alert", "confirm", "prompt", "beforeunload"] as const;
 
 /** What Browser's guards say through the console: Browser's own word, never a log. */

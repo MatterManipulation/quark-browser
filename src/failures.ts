@@ -47,11 +47,6 @@ export class LoadFailed extends CodedError<LoadFailed>()("WEB_LOAD_FAILED", {
   message: ({ error }) => `The page didn't load: ${error}.`,
 }) {}
 
-export class NotCome extends CodedError<NotCome>()("WEB_NOT_COME", {
-  message: "The tab's page is still on its way: its server hasn't answered.",
-  agentGuidance: "Take a snapshot to wait for it again, or navigate the tab elsewhere.",
-}) {}
-
 export class NoHistory extends CodedError<NoHistory>()("WEB_NO_HISTORY", {
   fields: { direction: Schema.Literals(["back", "forward"]) },
   message: ({ direction }) => `There's no page to go ${direction} to.`,

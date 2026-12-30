@@ -54,7 +54,7 @@ import type {
   WebDialogAnswer,
   WebPageDialog,
 } from "./model.js";
-import { COMMIT_MS, stopped } from "./navigating.js";
+import { stopped } from "./navigating.js";
 import { coming, type Happening, type PageRecord, type Surface, until } from "./surface.js";
 
 /** How an action's effect settles:
@@ -277,21 +277,19 @@ const waitQuiet = (
 /** After an action: watches DOM quiet and action-triggered XHR/Fetch on the
  * backend clock while racing against navigation or directive blocks; if a
  * navigation starts, waits for the load and then a quiet DOM on the new
- * document, within a cap. A load already going on as the page was found
- * (`before`) is none of the action's, and isn't waited for. */
+ * document, within a cap. A page already read as it is while it loads
+ * (`usable`) isn't waited for. */
 const settle = (
   inner: Inner,
   surface: Surface,
-  before: PageRecord,
+  beforeDoc: string | undefined,
   priorRequests: ReadonlySet<string>,
   netCursor: number,
   initialMs: number,
 ) =>
   Effect.gen(function* () {
     const started = (record: PageRecord) =>
-      (record.starting && !before.starting) ||
-      record.core?.document !== before.core?.document ||
-      record.blocked !== undefined;
+      coming(record.facts) || record.core?.document !== beforeDoc || record.blocked !== undefined;
     const initial = yield* now(surface);
     if (initial.blocked !== undefined) return true;
     if (!started(initial)) {
@@ -311,7 +309,6 @@ const settle = (
         if (Option.isNone(moving)) return false;
       }
     }
-    yield* until(surface, (record) => !record.starting);
     if ((yield* now(surface)).blocked !== undefined) return true;
     const loaded = yield* until(surface, (record) => !coming(record.facts)).pipe(
       Effect.timeoutOption(SETTLE.capMs),
@@ -329,18 +326,6 @@ const settle = (
     );
     return after.kind === "quiet" && after.done;
   });
-
-/** Not settled, once the server an action went to hasn't answered in time:
- * until it does, Chromium holds all that is asked of the page, the check of
- * where a click landed too. */
-const stillStarting = (surface: Surface) => {
-  const starting = until(surface, (record) => record.starting);
-  return starting.pipe(
-    Effect.andThen(Effect.sleep(COMMIT_MS)),
-    Effect.andThen(starting),
-    Effect.as(false),
-  );
-};
 
 /** Errors the page logged after `cursor`, as an action says them. */
 const errorsSince = (mirror: Mirror, cursor: number): Pick<WebActed, "errors"> => {
@@ -373,7 +358,7 @@ const did = (
     const [after, mirror] = yield* Effect.all([now(at.surface), Ref.get(at.surface.mirror)]);
     // A submit the browser held back: the page stayed, and the field it named says why.
     const invalid =
-      submits && node !== undefined && after.core?.document === before && !after.starting
+      submits && node !== undefined && after.core?.document === before
         ? yield* heldBack(at.link, node, submits === "enter", target).pipe(
             Effect.catch(() => Effect.succeed(undefined)),
           )
@@ -383,7 +368,6 @@ const did = (
     return {
       url: after.facts.url,
       navigated: after.core?.document !== before,
-      ...(after.starting ? { coming: true as const } : {}),
       ...(after.dialog ? { dialog: after.dialog } : {}),
       // Matter's word decides: a window.open it made a tab is no window of its own.
       ...(popup?.kind === "popup"
@@ -439,9 +423,14 @@ const witnessed = <E, R>(
       const { blocked: _blocked, ...rest } = record;
       return Option.some(rest);
     });
-    const settled = yield* go.pipe(
-      Effect.andThen(settle(inner, surface, at.record, priorRequests, netCursor, initialMs)),
-      Effect.raceFirst(stillStarting(surface)),
+    yield* go;
+    const settled = yield* settle(
+      inner,
+      surface,
+      at.record.core?.document,
+      priorRequests,
+      netCursor,
+      initialMs,
     );
     const after = yield* did(
       inner,

@@ -3,7 +3,6 @@
 // address can follow at once.
 import type { WebHandle } from "@matter/sdk";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -17,10 +16,9 @@ import type { Change } from "./authority.js";
 import { type At, agentChanges, ownCarries, ownChanges } from "./enter.js";
 import { change, deniedIn, type Inner, loadFailed } from "./inner.js";
 import type { AgentActor, OwnActor, WebNavigated, WebNavigation } from "./model.js";
-import { coming, type PageRecord, type Surface, stays, until } from "./surface.js";
+import { coming, type PageRecord, type Surface, until } from "./surface.js";
 
-/** How long a navigation's answer waits for the page to come: Chromium says
- * nothing of one until its server answers. The navigation itself goes on. */
+/** How long a navigation waits to commit before answering where the page is. */
 export const COMMIT_MS = 15_000;
 /** How long a navigation's answer waits for the page it reached to load, its title read. */
 const LOAD_MS = 15_000;
@@ -63,7 +61,11 @@ const send = (at: At, to: WebNavigation) =>
       yield* stopLoading(at.link);
       // Chromium says nothing more of a load it was told to stop, least of
       // all of a page that hadn't come: the page is done loading here.
-      return yield* change(at.surface, stays);
+      return yield* change(at.surface, (record) => ({
+        ...record,
+        starting: false,
+        facts: { ...record.facts, loading: false },
+      }));
     }
     if (to.kind !== "url") {
       const went = yield* goBy(at.link, to.kind === "back" ? -1 : 1);
@@ -78,46 +80,32 @@ const send = (at: At, to: WebNavigation) =>
 
 /** Starts a navigation for whom the page is held to: what it becomes (a
  * download, say) is theirs, as no input in the page started it. */
-const start = (at: At, asked: WebNavigation) => {
-  const { pending } = at.record;
-  // A page that hasn't come has nothing to reload: it is asked for again.
-  const to = asked.kind === "reload" && pending ? { kind: "url" as const, url: pending } : asked;
-  return change(at.surface, ({ blocked: _blocked, ...record }) => ({
+const start = (at: At, to: WebNavigation) =>
+  change(at.surface, ({ blocked: _blocked, ...record }) => ({
     ...record,
-    ...(record.pending && to.kind === "url" ? { pending: to.url } : {}),
     goingFor: record.holder,
   })).pipe(Effect.andThen(send(at, to)));
-};
 
 /** What a navigation sent from the document `before` became: the page it
- * reached, a download, or the page staying where it was, for now while its
- * server hasn't answered. One the directives stopped on its way (a redirect,
- * a window it opened) fails, saying where, as one that didn't load does. */
-const outcome = <E>(
+ * reached, a download, or the page staying where it was. One the directives
+ * stopped on its way (a redirect, a window it opened) fails, saying where. */
+const outcome = (
   inner: Inner,
   surface: Surface,
   before: string | undefined,
-  sent: Effect.Effect<void, E>,
   downloaded: Effect.Effect<string>,
 ) =>
   Effect.gen(function* () {
     const now = SubscriptionRef.get(surface.record);
-    const first = yield* sent.pipe(
-      Effect.andThen(
-        Effect.raceFirst(
-          until(
-            surface,
-            (record) => record.core?.document !== before || record.blocked !== undefined,
-          ).pipe(Effect.map((record) => ({ record }))),
-          downloaded.pipe(Effect.map((name) => ({ name }))),
-        ),
-      ),
-      Effect.timeoutOption(COMMIT_MS),
-    );
-    if (Option.isNone(first)) {
-      const { starting, facts } = yield* now;
-      return { outcome: starting ? "coming" : "stayed", url: facts.url } satisfies WebNavigated;
-    }
+    const first = yield* Effect.raceFirst(
+      until(
+        surface,
+        (record) => record.core?.document !== before || record.blocked !== undefined,
+      ).pipe(Effect.map((record) => ({ record }))),
+      downloaded.pipe(Effect.map((name) => ({ name }))),
+    ).pipe(Effect.timeoutOption(COMMIT_MS));
+    if (Option.isNone(first))
+      return { outcome: "stayed", url: (yield* now).facts.url } satisfies WebNavigated;
     if ("name" in first.value)
       return {
         outcome: "download",
@@ -147,18 +135,15 @@ export const navigate = (inner: Inner, handle: WebHandle, to: WebNavigation, act
             if (next.kind === "download") return next.name;
           }
         });
-        // The page's own to carry out, as the person's is: it goes on past this
-        // answer, and a load that fails later still shows on the page.
-        const sent = Fiber.join(yield* FiberHandle.run(at.surface.going, start(at, to)));
+        yield* start(at, to);
         if (to.kind === "stop") {
-          yield* sent;
           const [record, mirror] = yield* Effect.all([
             SubscriptionRef.get(at.surface.record),
             Ref.get(at.surface.mirror),
           ]);
           return reached(record, mirror);
         }
-        return yield* outcome(inner, at.surface, at.record.core?.document, sent, downloaded);
+        return yield* outcome(inner, at.surface, at.record.core?.document, downloaded);
       }),
     ),
   );

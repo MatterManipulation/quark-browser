@@ -26,7 +26,6 @@ import {
   NoHistory,
   NoOption,
   NoSite,
-  NotCome,
   NotFileField,
   NotRecording,
   NotSelect,
@@ -80,7 +79,6 @@ const READING = [
   NoCaller,
   TabNotFound,
   AgentGone,
-  NotCome,
   NotShown,
   PageChanged,
   PersonDriving,
@@ -125,7 +123,7 @@ export const browserTools = defineService("tools", {
       title: "Open a page",
       describes: true,
       description:
-        "Opens an http or https page in a new tab of your own and answers a first glance, or that it is still on its way after 15 s. The tab id is for calls; name the page to the person.",
+        "Opens an http or https page in a new tab of your own and answers a first glance. The tab id is for calls; name the page to the person.",
       outside: true,
     },
   },
@@ -214,7 +212,7 @@ export const browserTools = defineService("tools", {
       title: "Go to a page",
       describes: true,
       description:
-        "Moves a tab to an http or https address, or back, forward or reload. Answers a glance at the page it reached, that it became a download, or that it is still on its way after 15 s.",
+        "Moves a tab to an http or https address, or back, forward or reload. Answers a glance at the page it reached, or that it became a download.",
       outside: true,
     },
   },

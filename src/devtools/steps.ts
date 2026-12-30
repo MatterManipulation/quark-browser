@@ -23,6 +23,7 @@ import type { EditAction } from "../model.js";
 import type { Box } from "../outline.js";
 import type { Point, WebAction, WebWait } from "../pages/model.js";
 import {
+  CONTENT_QUIET,
   COVERING,
   EDIT,
   EDIT_WORDS,
@@ -279,6 +280,13 @@ export const pollQuiet = (link: Link, needMs: number, activeNeedMs = needMs) =>
           ? { done: sample.done, idle: sample.idle, active: sample.active === true }
           : { done: needMs >= 0, idle: Math.max(0, needMs), active: false },
     ),
+  );
+
+/** Whether the page's content has stayed as it was since last asked: false the first time. */
+export const contentQuiet = (link: Link) =>
+  isolated(link).pipe(
+    Effect.flatMap((contextId) => evaluate<boolean>(link, `(${CONTENT_QUIET})()`, { contextId })),
+    Effect.map((quiet) => quiet === true),
   );
 
 /** Waits in the page, without polling, for its text to show or go, up to `ms`. */
@@ -589,13 +597,11 @@ export const answerDialog = (link: Link, accept: boolean, text?: string) =>
   });
 
 /** Sends the page to `url`: Chromium's word when it failed at once (no such
- * host), which a navigation that became a download says too (`net::ERR_ABORTED`).
- * It names the main frame, which a guest that has shown no page yet says nowhere else. */
+ * host), which a navigation that became a download says too (`net::ERR_ABORTED`). */
 export const goTo = (link: Link, url: string) =>
-  link.send<{ frameId: string; errorText?: string }>("Page.navigate", { url }).pipe(
-    Effect.tap(({ frameId }) => link.remember((mirror) => ({ ...mirror, mainFrame: frameId }))),
-    Effect.map(({ errorText }) => errorText),
-  );
+  link
+    .send<{ errorText?: string }>("Page.navigate", { url })
+    .pipe(Effect.map(({ errorText }) => errorText));
 
 export const stopLoading = (link: Link) => Effect.asVoid(link.send("Page.stopLoading"));
 

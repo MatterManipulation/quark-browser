@@ -11,7 +11,6 @@ import type {
   WebNetworkEntry,
   WebSnapshot,
 } from "../pages/model.js";
-import { COMMIT_MS } from "../pages/navigating.js";
 import { clip } from "../reading.js";
 import type { TabView } from "../view.js";
 
@@ -33,9 +32,6 @@ export const PAST: Record<ActInput["action"], string> = {
 
 /** How far a scroll goes, in the page's pixels. */
 const SCROLL_STEP = 600;
-
-/** Said of a page whose server hasn't answered yet. */
-export const ON_ITS_WAY = `still on its way: its server hasn't answered within ${COMMIT_MS / 1_000} s. It goes on loading, and a snapshot waits for it again.`;
 
 /** What the tab waits on: a dialog, said as an agent's next step, or a page
  * that goes on loading. */

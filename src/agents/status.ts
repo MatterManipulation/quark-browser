@@ -44,7 +44,7 @@ export const status = Effect.fn(function* (inner: Inner, input: StatusInput) {
 export const logs = Effect.fn(function* (inner: Inner, input: LogsInput) {
   const actor = yield* who(inner);
   const page = yield* inner.browser.pages.logs(
-    yield* handleOf(inner, input.tab, { going: true }),
+    yield* handleOf(inner, input.tab),
     actor,
     input.after ?? 0,
   );

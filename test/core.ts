@@ -21,7 +21,6 @@ import {
   type WebRequestOfPage,
   type WebSurfaceState,
 } from "@matter/sdk";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -66,9 +65,6 @@ interface FakePage {
   own?: string[];
   /** Files given to file fields, as Browser's own field's moved there. */
   uploaded: { node: number; files: string[] }[];
-  /** It goes elsewhere, whose server hasn't answered: what is asked of the
-   * page is held until it comes, and fails then, as its document went. */
-  unanswered?: Deferred.Deferred<never, WebFailed>;
   /** Which node holds which ([outer, inner]); none said: every node holds every other. */
   holds?: [number, number][];
   /** What Browser watches its next presses (or a hover's move) for
@@ -83,9 +79,6 @@ interface FakePage {
 }
 
 const refused = (reason: string, description = reason) => new WebFailed({ reason, description });
-
-/** What Chromium holds unanswered while the page goes elsewhere, until that server answers. */
-const HELD = /^(Accessibility|DOM|DOMSnapshot|Runtime)\.|^Page\.(getLayoutMetrics|getFrameTree)$/;
 
 const exactSite = (url: string) => {
   const site = new URL(url);
@@ -211,9 +204,6 @@ export function fakeCore() {
       },
     });
     page.documents += 1;
-    if (page.unanswered)
-      Deferred.doneUnsafe(page.unanswered, Effect.fail(refused("WEB_COMMAND_FAILED")));
-    page.unanswered = undefined;
     const document = `${handle.slice(-4)}.${page.documents}`;
     page.clicked = [];
     page.url = url;
@@ -221,13 +211,14 @@ export function fakeCore() {
     // state, which a page that loads again no longer says crashed.
     const { crashed: _crashed, ...was } = page.state;
     page.state = { ...was, document, revision: `r${++revisions}` };
+    const says = (method: string, params = {}) => emit({ type: "cdp", handle, method, params });
+    // DevTools' own word comes another way than Matter's, and may come first.
+    says("Page.frameNavigated", { frame: { id: "main", url } });
     emit({ type: "navigation", handle, phase: "commit", url, document });
     emit({ type: "state", state: structuredClone(page.state) });
     // Its script sends it on to another site before it has loaded, which
     // goes only where the directives let it.
     if (url.endsWith("/later")) return wander(handle, knobs.redirectsTo);
-    const says = (method: string, params = {}) => emit({ type: "cdp", handle, method, params });
-    says("Page.frameNavigated", { frame: { id: "main", url } });
     // A page whose document never comes whole: a stream.
     if (url.endsWith("/slow")) return;
     // Its connection dropped midway: it stops, with no load event.
@@ -254,7 +245,6 @@ export function fakeCore() {
       (navigation?.kind === "any" && navigation.except?.includes(exact))
     )
       return emit({ type: "blocked", handle, url, by: "directive" });
-    if (url.endsWith("/unanswered")) return void navigate(handle, url);
     load(handle, url);
   };
 
@@ -327,11 +317,6 @@ export function fakeCore() {
     emit({ type: "navigation", handle, phase: "start", url });
     // A page that never comes: nothing commits.
     if (url.endsWith("/never")) return { frameId: "main" };
-    // Its server doesn't answer until the test says (`answers`).
-    if (url.endsWith("/unanswered")) {
-      need(handle).unanswered = Deferred.makeUnsafe();
-      return Effect.never;
-    }
     // Its server answers with no page (204): the one shown stays.
     if (url.endsWith("/nothing")) {
       emit({
@@ -526,6 +511,7 @@ export function fakeCore() {
         return { backendNodeId: nodeAt({ x: Number(params.x), y: Number(params.y) }) };
       case "Runtime.evaluate": {
         const expression = String(params.expression);
+        if (expression.includes("browser.content")) return { result: { value: true } };
         if (expression.includes("browser.quiet"))
           return {
             result: {
@@ -610,7 +596,6 @@ export function fakeCore() {
     const params = (command.params ?? {}) as Record<string, unknown>;
     sent.push({ handle, method: command.method, revision: expectedRevision, params });
     order.push(`send ${command.method}`);
-    if (page.unanswered && HELD.test(command.method)) return Deferred.await(page.unanswered);
     return (
       knobs.instead({ handle, method: command.method, params }) ??
       devtools(handle, page, command.method, params)
@@ -815,8 +800,6 @@ export function fakeCore() {
     emit,
     draw,
     wander,
-    /** A server that didn't answer does now, with the page at `url`. */
-    answers: load,
     download,
     /** The commands that reached the page as input. */
     inputs: () => sent.filter((each) => each.method.startsWith("Input.")),
@@ -827,7 +810,6 @@ export function fakeCore() {
       page.url = "";
       page.history = [];
       page.index = -1;
-      page.unanswered = undefined;
       draw(handle);
     },
     /** Matter's word on the surface changes (its sound, its crash). */

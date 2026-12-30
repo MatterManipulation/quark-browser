@@ -352,15 +352,16 @@ export const ownChanges = <A, E, R>(
 /** `work` the page carries out for the person, past the call that asked for
  * it: on the page as it is, and again as it then is when the page moved on
  * before taking it, for what the person asked stands whatever the page did
- * meanwhile. It is no stage: it stands on the page alone, and goes no further
- * once an agent drives it. */
+ * meanwhile. It is no stage: it stands on the page alone, and on no agent
+ * driving it. */
 export const ownCarries = <A, E, R>(
   inner: Inner,
   surface: Surface,
   work: (at: At) => Effect.Effect<A, E, R>,
 ) =>
   found(inner, surface).pipe(
-    Effect.flatMap((at) => (at.record.driver.kind === "agent" ? Effect.void : work(at))),
+    Effect.tap((at) => Effect.fromResult(ownGoesOn(at.record))),
+    Effect.flatMap(work),
     // Never a timed retry: a refused send waits for Browser's word of the
     // page to move on before it says the page changed.
     Effect.retry({ while: (failure) => failure instanceof PageChanged }),

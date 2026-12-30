@@ -5,10 +5,9 @@ import { Call } from "@matter/sdk/backend";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import type { Browser } from "../browser.js";
-import { NoCaller, NotCome, RefUnknown } from "../failures.js";
+import { NoCaller, RefUnknown } from "../failures.js";
 import { agentName } from "../model.js";
 import type { AgentActor } from "../pages/model.js";
-import { COMMIT_MS } from "../pages/navigating.js";
 import { coming } from "../pages/surface.js";
 import { stoppedAt } from "../policy.js";
 import { naming, nodeNamed, type PageRefs } from "../reading.js";
@@ -17,7 +16,8 @@ import { afterRead, pageKey, type Reading, type Reads, withReading } from "./rea
 
 /** The most a call waits for a page to load, or to be `usable`, before reading
  * it as it is: a little past the longest that takes, so its title is read.
- * Never a failure. */
+ * Never a failure: the call's own deadline and cancellation bound every other
+ * wait. */
 export const LOAD_WAIT_MS = 16_000;
 
 export interface Inner {
@@ -46,25 +46,12 @@ export const who = (inner: Inner) =>
 
 /** The tab's page for an agent's call, a window opened to draw it when
  * none of Browser's is open. A page another call is making, and a page on
- * its way, are waited on, and read or acted on once it has come, never as
- * its blank start. Once a window draws it, one whose server doesn't answer in
- * time fails, and goes on coming. What asks nothing of the page itself waits
- * for none of that (`going`). */
-export const handleOf = Effect.fn(function* (
-  inner: Inner,
-  tab: string,
-  { going = false }: { going?: boolean } = {},
-) {
+ * its way, are waited on for as long as the call goes on, and read or
+ * acted on once it has come, never as its blank start. */
+export const handleOf = Effect.fn(function* (inner: Inner, tab: string) {
   yield* inner.browser.windowFor(tab);
   const handle = yield* inner.browser.handleFor(tab);
-  if (going) return handle;
-  const late = inner.browser
-    .until(tab, (each) => pageOf(each)?.document !== undefined)
-    .pipe(Effect.andThen(Effect.sleep(COMMIT_MS)), Effect.andThen(Effect.fail(new NotCome())));
-  const come = inner.browser
-    .arrived(tab)
-    .pipe(Effect.andThen(inner.browser.until(tab, (each) => !pageOf(each)?.starting)));
-  yield* Effect.raceFirst(come, late);
+  yield* inner.browser.arrived(tab);
   return handle;
 });
 

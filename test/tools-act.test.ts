@@ -238,13 +238,9 @@ it.effect(
       expect(yield* go("https://a.test/report.csv")).toMatch(
         /^It became a download, report\.csv: the page stayed at a\.test/,
       );
-      // The page holds it, as one that warns before it is left does.
-      r.core.knobs.instead = ({ method }) =>
-        method === "Page.navigate" ? Effect.succeed({ frameId: "main" }) : undefined;
-      expect(yield* go("https://a.test/held")).toMatch(
+      expect(yield* go("https://a.test/never")).toMatch(
         /^It stayed at a\.test · https:\/\/a\.test\/: nothing came in the page's place within 15 s\./,
       );
-      r.core.knobs.instead = () => undefined;
       const failing = yield* go("https://a.test/500");
       expect(failing).toContain("The server answered 500.");
       const ref = failing.match(/(e\d+) button "Sign in"/)?.[1] as string;
