@@ -62,7 +62,11 @@ export const enable = Effect.fn(function* (
   yield* Effect.all(
     [
       link.send("Page.enable"),
-      link.send("Runtime.enable"),
+      // Where a log was made is all Browser reads of its stack (`consoleCalled`);
+      // the page's own errors keep theirs. Refused until the domain is on.
+      link
+        .send("Runtime.enable")
+        .pipe(Effect.andThen(link.send("Runtime.setMaxCallStackSizeToCapture", { size: 1 }))),
       link.send("Network.enable"),
       link.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
       needsWhite
@@ -99,6 +103,12 @@ export const enable = Effect.fn(function* (
   if (identity) yield* link.send("Emulation.setUserAgentOverride", identity);
   return identity;
 });
+
+/** Has the page let go of every object its console events named: Browser
+ * keeps their words alone. Chromium's own last 1,000 messages stay, and what
+ * the person's DevTools holds. */
+export const letGo = (link: Link) =>
+  link.send("Runtime.releaseObjectGroup", { objectGroup: "console" });
 
 /** One frame's tree and the iframe element that holds it, when its document
  * is in this page's process; nothing for a frame Chromium won't read here. */

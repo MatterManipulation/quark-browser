@@ -13,8 +13,14 @@ import * as FiberMap from "effect/FiberMap";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { loadEnded, heard as mirrored, newDocument, newGuest } from "../devtools/mirror.js";
-import { whereabouts } from "../devtools/reads.js";
+import {
+  holdsObjects,
+  loadEnded,
+  heard as mirrored,
+  newDocument,
+  newGuest,
+} from "../devtools/mirror.js";
+import { letGo, whereabouts } from "../devtools/reads.js";
 import { menuOf } from "../menu.js";
 import { downloadBy, driverAfter } from "../policy.js";
 import { shortcutOf } from "../shortcuts.js";
@@ -34,6 +40,8 @@ import { endChanges, endDrive, type PageRecord, type Surface } from "./surface.j
 
 /** New tabs one page may ask for in a stretch of time; past that it is refused. */
 const OPENS = { count: 5, perMs: 10_000 };
+/** How long a page may go on logging objects before it lets go of them all. */
+const LOGGED_HELD = "1 second";
 /** Downloads whose owner Browser keeps while they go. */
 const DOWNLOADS_HELD = 256;
 
@@ -241,6 +249,25 @@ const downloading = (inner: Inner, surface: Surface | undefined, download: CoreD
     });
   });
 
+/** Has the page let go of the objects it logged, a moment after the first, so
+ * once for all that came with it; one at a time. A page that is busy answers
+ * late or never, and Matter takes nothing more from Browser while it waits for
+ * a command taken back to end: so this is nobody's to interrupt. */
+const lettingGo = (inner: Inner, surface: Surface) =>
+  Effect.gen(function* () {
+    const going = yield* Ref.getAndUpdate(surface.mirror, (mirror) => ({
+      ...mirror,
+      lettingGo: true as const,
+    }));
+    if (going.lettingGo) return;
+    yield* Effect.sleep(LOGGED_HELD).pipe(
+      Effect.andThen(letGo(ownLink(inner, surface, ""))),
+      Effect.exit,
+      Effect.andThen(Ref.update(surface.mirror, ({ lettingGo: _, ...mirror }) => mirror)),
+      Effect.forkDetach,
+    );
+  });
+
 const devtools = (inner: Inner, surface: Surface, event: Extract<WebEvent, { type: "cdp" }>) =>
   Effect.gen(function* () {
     if (event.dropped) return;
@@ -249,6 +276,7 @@ const devtools = (inner: Inner, surface: Surface, event: Extract<WebEvent, { typ
     // High-frequency events (network, console) update only `surface.mirror`;
     // `surface.record` is notified only when dialog, passkey, or fullscreen changes.
     yield* updateMirror(surface, (mirror) => mirrored(mirror, event.method, params, now));
+    if (holdsObjects(event.method, params)) yield* lettingGo(inner, surface);
     if (!loadEnded(event.method)) return;
     // The main frame's load ended: its title and history are read, and only
     // then is it loaded, so whoever waits for the load reads its title.

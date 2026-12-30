@@ -73,6 +73,8 @@ export interface Mirror {
   readonly accessibility: boolean;
   /** Browser's script painting a plain page white in new documents, by its id. */
   readonly white?: { id: string };
+  /** Browser is about to have the page let go of what it logged (`letGo`). */
+  readonly lettingGo?: true;
   /** Browser's combined guard script is registered on this guest's new documents. */
   readonly guards?: true;
 }
@@ -127,6 +129,22 @@ export function withoutQuery(url: string): string {
 export const loadEnded = (method: string) => method === "Page.loadEventFired";
 
 type Params = Readonly<Record<string, unknown>>;
+
+/** Whether a DevTools event names an object of the page's (one it logged, an
+ * error nobody caught), which Chromium then holds until told to let go. */
+export function holdsObjects(method: string, params: Params | undefined): boolean {
+  const named =
+    method === "Runtime.consoleAPICalled"
+      ? params?.args
+      : method === "Runtime.exceptionThrown"
+        ? [(params?.exceptionDetails as { exception?: unknown } | undefined)?.exception]
+        : undefined;
+  return (
+    Array.isArray(named) &&
+    named.some((each: { objectId?: unknown } | undefined) => each?.objectId !== undefined)
+  );
+}
+
 const DIALOG_KINDS = ["alert", "confirm", "prompt", "beforeunload"] as const;
 
 /** What Browser's guards say through the console: Browser's own word, never a log. */

@@ -8,7 +8,9 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import {
   FULLSCREEN_EXIT,
   FULLSCREEN_OFF,
@@ -347,5 +349,114 @@ it.effect(
         (each) => each.handle === handle && each.method === "Page.addScriptToEvaluateOnNewDocument",
       );
       expect(scripts).toHaveLength(2);
+    }),
+);
+
+/** The page logs `args`, as DevTools tells it. */
+const logs = (r: Rig, handle: string, ...args: object[]) =>
+  r.core.emit({
+    type: "cdp",
+    handle,
+    method: "Runtime.consoleAPICalled",
+    params: { type: "log", args },
+  });
+const OBJECT = { type: "object", description: "Object", objectId: "7.1.1" };
+/** The commands that had the page let go of what it logged. */
+const lettingGo = (r: Rig) =>
+  r.core.sent.filter((each) => each.method === "Runtime.releaseObjectGroup");
+
+it.effect("a page is asked for the one stack frame Browser reads, once its console is heard", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    let hears = false;
+    const asked: unknown[] = [];
+    r.core.knobs.instead = ({ method, params }) => {
+      if (method === "Runtime.enable")
+        return Effect.yieldNow.pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              hears = true;
+              return {};
+            }),
+          ),
+        );
+      if (method !== "Runtime.setMaxCallStackSizeToCapture") return undefined;
+      // Chromium refuses it before then, which would fail the page's set-up.
+      return Effect.sync(() => {
+        asked.push({ ...params, hears });
+        return {};
+      });
+    };
+    yield* r.made();
+    expect(asked).toEqual([{ size: 1, hears: true }]);
+  }),
+);
+
+it.effect("a page lets go of the objects it logged, once for all it logged in a second", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const handle = yield* r.made();
+    // Words hold nothing in the page.
+    logs(r, handle, { type: "string", value: "ready" });
+    yield* r.heard(handle);
+    yield* TestClock.adjust("5 seconds");
+    expect(lettingGo(r)).toHaveLength(0);
+    for (let n = 0; n < 50; n += 1) logs(r, handle, { type: "string", value: "state" }, OBJECT);
+    yield* r.heard(handle);
+    expect(lettingGo(r)).toHaveLength(0);
+    yield* TestClock.adjust("1 second");
+    expect(lettingGo(r)).toMatchObject([{ handle, params: { objectGroup: "console" } }]);
+    yield* TestClock.adjust("5 seconds");
+    expect(lettingGo(r)).toHaveLength(1);
+    // An error nobody caught is held as a logged one is; a refusal ends nothing.
+    r.core.knobs.instead = ({ method }) =>
+      method === "Runtime.releaseObjectGroup" ? Effect.die("target closed") : undefined;
+    for (const count of [2, 3]) {
+      r.core.emit({
+        type: "cdp",
+        handle,
+        method: "Runtime.exceptionThrown",
+        params: { exceptionDetails: { text: "Uncaught", exception: OBJECT } },
+      });
+      yield* r.heard(handle);
+      yield* TestClock.adjust("1 second");
+      expect(lettingGo(r)).toHaveLength(count);
+    }
+  }),
+);
+
+it.effect(
+  "a page too busy to let go is asked once, still heard, and never has the command taken back",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      let cancelled = false;
+      r.core.knobs.instead = ({ method }) =>
+        method === "Runtime.releaseObjectGroup"
+          ? Effect.never.pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  cancelled = true;
+                }),
+              ),
+            )
+          : undefined;
+      const scope = yield* Scope.make();
+      const handle = yield* r.made().pipe(Scope.provide(scope));
+      for (let n = 0; n < 3; n += 1) {
+        logs(r, handle, OBJECT);
+        yield* r.heard(handle);
+        yield* TestClock.adjust("2 seconds");
+      }
+      expect(lettingGo(r)).toHaveLength(1);
+      // Its next document is asked anew: the last one's objects went with it.
+      r.core.wander(handle, "https://a.test/next");
+      yield* r.until(handle, (state) => state.url === "https://a.test/next" && !state.loading);
+      logs(r, handle, OBJECT);
+      yield* r.heard(handle);
+      yield* TestClock.adjust("1 second");
+      expect(lettingGo(r)).toHaveLength(2);
+      yield* Scope.close(scope, Exit.void);
+      expect(cancelled).toBe(false);
     }),
 );
