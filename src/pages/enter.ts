@@ -124,8 +124,9 @@ const found = (inner: Inner, surface: Surface) =>
  * document it goes on to meanwhile. */
 const attending = (inner: Inner, surface: Surface, on: boolean) =>
   found(inner, surface).pipe(
-    Effect.flatMap(({ link }) =>
-      attend(link, on).pipe(Effect.andThen(on ? caughtUp(link) : Effect.void)),
+    Effect.flatMap(({ link, record }) =>
+      // One its dialog holds draws nothing until that is answered.
+      attend(link, on).pipe(Effect.andThen(on && !record.dialog ? caughtUp(link) : Effect.void)),
     ),
     Effect.retry({ while: (failure) => failure instanceof PageChanged }),
   );
@@ -254,6 +255,8 @@ export const agentReads = <A, E, R>(
   handle: WebHandle,
   actor: AgentActor,
   work: (at: At) => Effect.Effect<A, E, R>,
+  /** Whether it reads the page itself, not only what Browser kept of it. */
+  ofPage = true,
 ) =>
   Effect.gen(function* () {
     const { surface, agent, life, why, moved } = yield* asAgent(inner, handle, actor);
@@ -267,7 +270,7 @@ export const agentReads = <A, E, R>(
       moved(
         ready(inner, surface).pipe(
           Effect.andThen(present),
-          Effect.andThen(attended(inner, surface)),
+          Effect.andThen(ofPage ? attended(inner, surface) : Effect.void),
           Effect.andThen(found(inner, surface)),
           Effect.flatMap(work),
         ),
@@ -318,13 +321,14 @@ export const agentChanges = <A, E, R>(
           const stood = yield* SubscriptionRef.get(surface.record);
           const [answers, agents] = yield* now;
           yield* Effect.fromResult(agentGoesOn(stood, agent, intent, pass, answers, agents));
+          yield* attended(inner, surface);
           // An agent's change goes to the document it was decided for, no other.
           return yield* changing(
             inner,
             surface,
-            (at): Effect.Effect<A, E | LinkFailure, R> =>
+            (at): Effect.Effect<A, E | PageChanged, R> =>
               at.record.core?.document === stood.core?.document
-                ? Effect.andThen(attended(inner, surface), work(at))
+                ? work(at)
                 : Effect.fail(new PageChanged()),
           );
         }),

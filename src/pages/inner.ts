@@ -263,13 +263,14 @@ const setUp = (inner: Inner, surface: Surface, revision: string) => {
     Effect.gen(function* () {
       const link = linkTo(inner, surface, Effect.succeed(expected), Effect.fail);
       const { pending, size, fit, driver, attended } = yield* SubscriptionRef.get(surface.record);
+      // A page made for an agent loads as one that is seen.
+      const seen = attended ?? driver.kind === "agent";
       const known = yield* Ref.get(inner.identity);
       // Directives, DevTools domains, init scripts, and any custom page size run
       // in one batch before the first navigation starts.
       const identity = yield* enable(link, known, [
         apply(inner, surface),
-        // A page made for an agent loads as one that is seen.
-        ...((attended ?? driver.kind === "agent") ? [attend(link, true)] : []),
+        ...(seen ? [attend(link, true)] : []),
         ...(typeof size === "object" ? [emulate(link, size, fit)] : []),
       ]);
       if (!known && identity) yield* Ref.set(inner.identity, identity);
@@ -284,7 +285,11 @@ const setUp = (inner: Inner, surface: Surface, revision: string) => {
           yield* loadFailed(surface, pending, error);
         }
       }
-      yield* change(surface, (record) => ({ ...record, setup: { state: "ready" } }));
+      yield* change(surface, (record) => ({
+        ...record,
+        attended: record.attended ?? seen,
+        setup: { state: "ready" },
+      }));
     });
 
   return Effect.gen(function* () {

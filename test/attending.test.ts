@@ -134,7 +134,7 @@ it.effect("a guest drawn anew is told it is seen only while the agent is at work
 );
 
 it.effect(
-  "every call's page rests after it: a read of the person's tab, of its logs, a recording",
+  "a page rests after a read of the person's tab, and after a recording once that is over; its logs wake none",
   () =>
     Effect.gen(function* () {
       const r = yield* browserRig;
@@ -154,8 +154,21 @@ it.effect(
           expect(told(r, handle).at(-1)).toBe(false);
         });
       yield* rests(persons, r.tools.snapshot({ tab: persons }));
-      yield* rests(persons, r.tools.logs({ tab: persons, kind: "console" }));
-      yield* rests(agents, r.tools.record({ tab: agents, action: "start" }));
+      const personsPage = yield* handleIn(r, persons);
+      const before = told(r, personsPage).length;
+      yield* through(r.calling(own, r.tools.logs({ tab: persons, kind: "console" })));
+      expect(told(r, personsPage)).toHaveLength(before);
+      // Seen for as long as it records, not 20 s of it.
+      const recorded = yield* handleIn(r, agents);
+      yield* TestClock.adjust("20 seconds");
+      yield* r.settled(agents);
+      yield* through(r.calling(own, r.tools.record({ tab: agents, action: "start" })));
+      yield* TestClock.adjust("40 seconds");
+      yield* r.settled(agents);
+      expect(told(r, recorded).at(-1)).toBe(true);
+      yield* through(r.calling(own, r.tools.record({ tab: agents, action: "stop" })));
+      yield* r.settled(agents);
+      expect(told(r, recorded).at(-1)).toBe(false);
     }),
 );
 
@@ -173,5 +186,38 @@ it.effect("a tab an agent's page opened is seen as it loads, then rests with no 
     yield* TestClock.adjust("20 seconds");
     yield* r.settled(opened);
     expect(told(r, handle)).toEqual([true, false]);
+  }),
+);
+
+it.effect("a page made for an agent is told once that it is seen, its first read included", () =>
+  Effect.gen(function* () {
+    const r = yield* browserRig;
+    const { tab } = yield* open(r, agent("own"));
+    const handle = yield* handleIn(r, tab);
+    yield* r.calling(agent("own"), r.tools.snapshot({ tab }));
+    expect(told(r, handle)).toEqual([true]);
+  }),
+);
+
+it.effect("a resting page's dialog is answered at once: it draws nothing until then", () =>
+  Effect.gen(function* () {
+    const r = yield* browserRig;
+    const own = agent("own");
+    const { tab } = yield* open(r, own);
+    const handle = yield* handleIn(r, tab);
+    yield* TestClock.adjust("20 seconds");
+    yield* r.settled(tab);
+    r.core.knobs.instead = ({ params }) =>
+      String(params.expression).includes("requestAnimationFrame") ? Effect.never : undefined;
+    r.core.emit({
+      type: "cdp",
+      handle,
+      method: "Page.javascriptDialogOpening",
+      params: { url: "https://a.test/", message: "Sure?", type: "confirm", defaultPrompt: "" },
+    });
+    yield* r.until(tab, (each) => each.page.state === "open" && !!each.page.now?.dialog);
+    yield* r.calling(own, r.tools.dialog({ tab, accept: true }));
+    expect(told(r, handle).at(-1)).toBe(true);
+    expect(r.core.sent.some(({ method }) => method === "Page.handleJavaScriptDialog")).toBe(true);
   }),
 );

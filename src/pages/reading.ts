@@ -188,15 +188,20 @@ export const waitFor = (inner: Inner, handle: WebHandle, wait: WebWait, actor: A
 
 /** The page's console and network after `cursor`, and the cursors to read on from. */
 export const logs = (inner: Inner, handle: WebHandle, actor: AgentActor, cursor: number) =>
-  agentReads(inner, handle, actor, ({ surface }) =>
-    Ref.get(surface.mirror).pipe(
-      Effect.map((mirror) => ({
-        console: since(mirror.console, cursor),
-        consoleCursor: mirror.console.cursor,
-        network: since(mirror.network, cursor),
-        networkCursor: mirror.network.cursor,
-      })),
-    ),
+  agentReads(
+    inner,
+    handle,
+    actor,
+    ({ surface }) =>
+      Ref.get(surface.mirror).pipe(
+        Effect.map((mirror) => ({
+          console: since(mirror.console, cursor),
+          consoleCursor: mirror.console.cursor,
+          network: since(mirror.network, cursor),
+          networkCursor: mirror.network.cursor,
+        })),
+      ),
+    false,
   );
 
 /** Find in page, for Browser's window. */
