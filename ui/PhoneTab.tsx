@@ -22,8 +22,9 @@ import type { BrowserView, TabView } from "../src/view.js";
 import { AddressBar } from "./AddressBar.js";
 import { AgentBar } from "./AgentBar.js";
 import { errorPage, waitsThere } from "./format.js";
+import { Favicon } from "./icons.js";
 import { OverPageContext } from "./over.js";
-import { PageState } from "./Stage.js";
+import { pageLines } from "./PhoneRow.js";
 import { type TabAct, useTabActs } from "./tab-acts.js";
 import "./phone.css";
 
@@ -125,10 +126,8 @@ export function PhoneTab({
               onResume={() => void controlling.run({ id: tab.id, change: "resume" })}
             />
             {blank ? (
-              <PageState
-                tab={tab}
-                recent={recent.kind === "ready" ? recent.value.pages.slice(0, 8) : undefined}
-                onReload={() => {}}
+              <Recent
+                pages={recent.kind === "ready" ? recent.value.pages.slice(0, 8) : []}
                 onOpen={(url) => go({ url })}
               />
             ) : (
@@ -179,6 +178,38 @@ export function PhoneTab({
         </OverPageContext.Provider>
       </WindowDock>
     </div>
+  );
+}
+
+/** A new tab's page: the profile's last pages, as the list's rows. */
+function Recent({
+  pages,
+  onOpen,
+}: {
+  pages: readonly { url: string; title: string }[];
+  onOpen(url: string): void;
+}) {
+  if (!pages.length) return null;
+  return (
+    <nav aria-label="Recent pages">
+      <h2 className="browser-phone-heading">Recent</h2>
+      <ul className="browser-phone-acts">
+        {pages.map((page) => {
+          const { title, address } = pageLines(page);
+          return (
+            <li key={page.url}>
+              <button type="button" className="browser-phone-row" onClick={() => onOpen(page.url)}>
+                <Favicon src={undefined} />
+                <span className="browser-phone-words">
+                  <span className="browser-phone-name">{title}</span>
+                  {address && <span className="browser-phone-line">{address}</span>}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
   );
 }
 

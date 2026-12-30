@@ -237,29 +237,12 @@
 }
 
 /* A new tab: the pages visited lately. */
-.browser-phone .browser-start {
-  position: static;
-}
-.browser-phone .browser-start-inner {
-  max-width: none;
-  padding: 0;
-}
-.browser-phone .browser-start-recent h2 {
+.browser-phone-heading {
   margin: 0;
   padding: 8px var(--matter-gutter) 4px;
   color: var(--matter-text-secondary);
   font-size: var(--matter-size-caption);
-  letter-spacing: 0;
-}
-.browser-phone .browser-start-recent button {
-  gap: 14px;
-  height: var(--matter-row);
-  padding: 0 var(--matter-gutter);
-  border-radius: 0;
-  font-size: var(--matter-size-body);
-}
-.browser-phone .browser-start-site {
-  font-size: var(--matter-size-small);
+  font-weight: 500;
 }
 
 /* —— The bar: the address, and over the page what it suggests —— */
@@ -288,7 +271,7 @@
 .browser-phone:has(.browser-suggestions) > .browser-phone-page {
   visibility: hidden;
 }
-.browser-phone :is(.browser-suggestion, .browser-start-recent button) > .browser-icon {
+.browser-phone .browser-suggestion > .browser-icon {
   width: 20px;
   height: 20px;
 }

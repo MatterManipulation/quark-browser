@@ -10,6 +10,15 @@ import { AgentMark, Favicon } from "./icons.js";
 import { RecordingMark } from "./Recording.js";
 import { useTabActs } from "./tab-acts.js";
 
+/** A page's two lines in a phone's rows: its title, and its address where the
+ * title doesn't say it already. */
+export function pageLines(page: { url: string; title: string }) {
+  const title = titleOf(page.title, page.url);
+  const { host, rest } = shownAddress(page.url);
+  const address = `${host}${rest}`;
+  return { title, address: page.url === "about:blank" || title === address ? "" : address };
+}
+
 export function PhoneRow({
   tab,
   front,
@@ -28,9 +37,7 @@ export function PhoneRow({
 }) {
   const menu = useActionMenu({ disabled: away });
   const { acts, problem } = useTabActs(client);
-  const title = titleOf(tab.title, tab.url);
-  const { host, rest } = shownAddress(tab.url);
-  const address = tab.url === "about:blank" || title === `${host}${rest}` ? "" : `${host}${rest}`;
+  const { title, address } = pageLines(tab);
   const agent = tab.driver.kind === "agent";
   // A dialog on a tab an agent drives is the agent's to answer.
   const { dialog: _agents, ...without } = tab;

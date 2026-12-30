@@ -188,6 +188,24 @@ test("the next tab's page on a phone has its own picture alone, once the one bef
   expect([...document.querySelectorAll("img")].map((each) => each.alt)).toEqual(["bb"]);
 });
 
+test("a new tab on a phone lists the last pages by title, then address, and goes to the one picked", async () => {
+  const studio = computer("studio", [tabOf({ url: "about:blank", title: "" })]);
+  studio.run.on(browserService.go, () => undefined);
+  studio.run.on(browserService.pages, () => ({
+    pages: [
+      { url: "https://shop.test/cart", title: "Cart", visits: 2, last: 1 },
+      { url: "https://docs.test/", title: "", visits: 1, last: 0 },
+    ],
+    more: false,
+  }));
+  await draw([studio], page(studio));
+  expect(rows()).toEqual([["Cart", "shop.test/cart"], ["docs.test"]]);
+  await press("Cart");
+  expect(studio.run.callsOf(browserService.go)).toEqual([
+    { id: "babcdef01", url: "https://shop.test/cart", press: true },
+  ]);
+});
+
 test("a tab an agent drives can be taken over from a phone whether or not the agent acts right then", async () => {
   const studio = computer("studio", [tabOf(agents)]);
   studio.run.on(browserService.control, () => undefined);
