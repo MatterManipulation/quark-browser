@@ -144,8 +144,14 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   );
   const profiles = view?.profiles ?? [];
   const on = useComputer()?.on;
+  // The tab in front closed elsewhere (an agent closed its own, another
+  // window closed it): the window goes on to its neighbour at once, never by
+  // way of another, whose page would load for it.
+  const before = useRef<{ tabs: readonly TabView[]; front?: string }>({ tabs });
+  const gone = goneFront(before.current.tabs, tabs, before.current.front);
   const front: TabView | undefined =
     tabs.find((tab) => tab.id === params.tab) ??
+    tabs.find((tab) => tab.id === gone?.tab) ??
     tabs.find((tab) => tab.id === left.get(on)) ??
     tabs[0];
   const awayPlace = useAwayPlace(front);
@@ -230,16 +236,16 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   const show = (id: string) => {
     if (id !== params.tab) navigate("browse", { tab: id });
   };
-  // The tab in front closed elsewhere (an agent closed its own, another
-  // window closed it): the window goes on to its neighbour and says so, so
-  // Matter's record of the window names a tab that is there.
-  const before = useRef({ tabs, front: front?.id });
+  // Matter's record of the window goes on too, unless it names a tab that is
+  // there, or one just opened that hasn't come yet.
+  const seen = useRef(new Set<string>());
   useEffect(() => {
-    // Back from History, the place names no tab: the one that was in front.
-    const gone = goneFront(before.current.tabs, tabs, params.tab ?? before.current.front);
     before.current = { tabs, front: front?.id };
-    if (gone) navigate("browse", gone);
-  }, [tabs, params.tab, front?.id, navigate]);
+    for (const tab of tabs) seen.current.add(tab.id);
+    const closed =
+      !params.tab || (seen.current.has(params.tab) && !tabs.some((tab) => tab.id === params.tab));
+    if (gone && closed) navigate("browse", gone);
+  });
 
   const openTab = async (input: { profile?: string; url?: string } = {}) => {
     setProblem(undefined);

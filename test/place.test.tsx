@@ -4,7 +4,7 @@
 // What the window says and asks goes to its own computer's Browser alone.
 
 import { testClient, testPeers } from "@matter/testing";
-import { act, type ReactNode } from "react";
+import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test } from "vitest";
 import type { Download, Profile } from "../src/model.js";
@@ -133,6 +133,72 @@ test("come back to a tab its place doesn't name, the window goes on to its neigh
   expect(win.navigationRequests).toEqual([
     expect.objectContaining({ view: "browse", params: { tab: third.id } }),
   ]);
+});
+
+test("the tab in front closed elsewhere, the first tab sleeps on: the window never shows it on the way", async () => {
+  const [first, second, third, fourth] = [
+    "b0000pass1",
+    "b0000pass2",
+    "b0000pass3",
+    "b0000pass4",
+  ].map((id) => tabOf({ id, title: id, url: `https://${id}.test/` })) as [
+    TabView,
+    TabView,
+    TabView,
+    TabView,
+  ];
+  const asleep = { ...first, state: { state: "asleep" } } as TabView;
+  const studio = computer("studio", [asleep, second, third, fourth]);
+  await windowOver([studio], second.id);
+  // An agent closes two of its own in a row, before Matter's word of where the window went.
+  for (const tabs of [
+    [asleep, third, fourth],
+    [asleep, fourth],
+  ])
+    await act(async () => studio.run.set(browserService.view, { ...studio.view, tabs } as never));
+  expect(members(studio.run)).not.toContain("wake");
+  expect(document.querySelector<HTMLInputElement>("[aria-label='Address and search']")?.value).toBe(
+    fourth.url,
+  );
+});
+
+test("a window on its way to a tab of its own stays with it as the one it left closes elsewhere", async () => {
+  const [first, second, third, opened] = [
+    "b0000stay1",
+    "b0000stay2",
+    "b0000stay3",
+    "b0000stay4",
+  ].map((id) => tabOf({ id, title: id, url: `https://${id}.test/` })) as [
+    TabView,
+    TabView,
+    TabView,
+    TabView,
+  ];
+  const asleep = { ...first, state: { state: "asleep" } } as TabView;
+  const studio = computer("studio", [asleep, second, third]);
+  let show: (tab: string) => void = () => undefined;
+  const Place = () => {
+    const [tab, setTab] = useState(second.id);
+    show = setTab;
+    return <BrowsePlace params={{ tab }} client={{} as never} />;
+  };
+  const win = testPeers([studio], { views }).window(<Place />, {
+    at: { view: "browse", params: { tab: second.id } },
+  });
+  await draw(webPages().wrap(win.element));
+  const lists = (tabs: TabView[]) =>
+    studio.run.set(browserService.view, { ...studio.view, tabs } as never);
+  // One just opened, which hasn't come yet.
+  await act(async () => show(opened.id));
+  await act(async () => lists([asleep, third]));
+  await act(async () => lists([asleep, third, opened]));
+  // One chosen at the very moment.
+  await act(async () => {
+    show(third.id);
+    lists([asleep, third]);
+  });
+  expect(win.navigationRequests).toEqual([]);
+  expect(members(studio.run)).not.toContain("wake");
 });
 
 test("away, with no window on its computer to draw it, a page on its way says it loads once Browser is open there, and nothing spins", async () => {
