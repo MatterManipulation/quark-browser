@@ -7,10 +7,9 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { Core } from "./core.js";
-import { ACTING_MS, handleOf, type TabsState, tabOf, WORKING_MS } from "./state.js";
+import { ACTING_MS, handleOf, REST_MS, type TabsState, tabOf, WORKING_MS } from "./state.js";
 
 /** Agents Browser remembers; the least lately heard go first. */
 export const AGENTS_KEPT = 100;
@@ -59,8 +58,8 @@ const nudgeIfIdle = (core: Core, tab: string) =>
   });
 
 /** Schedules at most one timer fiber per tab to refresh acting/working state
- * once idle, and to let its page rest when no agent works there any more and
- * no recording of it goes on. */
+ * once idle, and to let its page rest when no agent works there any more:
+ * after any recording of it, which is shorter (`REST_MS`). */
 const lapse = (core: Core, tab: string) =>
   FiberMap.run(
     core.lapses,
@@ -69,17 +68,10 @@ const lapse = (core: Core, tab: string) =>
       Effect.andThen(nudgeIfIdle(core, tab)),
       Effect.andThen(Effect.sleep(WORKING_MS - ACTING_MS)),
       Effect.andThen(nudgeIfIdle(core, tab)),
-      Effect.andThen(
-        SubscriptionRef.changes(core.state).pipe(
-          Stream.filter(({ recordings }) => {
-            const recording = recordings.get(tab);
-            return !recording || recording.atLimit === true || recording.ended !== undefined;
-          }),
-          Stream.runHead,
-        ),
-      ),
+      Effect.andThen(Effect.sleep(REST_MS - WORKING_MS)),
+      Effect.andThen(SubscriptionRef.get(core.state)),
       Effect.flatMap((all) => {
-        const at = Option.isSome(all) ? tabOf(all.value, tab) : undefined;
+        const at = tabOf(all, tab);
         const handle = at && handleOf(at);
         return handle ? core.pages.rest(handle) : Effect.void;
       }),

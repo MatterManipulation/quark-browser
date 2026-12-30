@@ -31,7 +31,7 @@ it.effect("the person's tab is never told it is seen, whatever they do in it", (
 );
 
 it.effect(
-  "an agent's page is told it is seen before it loads, and no longer 20 s after the last call",
+  "an agent's page is told it is seen before it loads, and no longer 5 min after the last call",
   () =>
     Effect.gen(function* () {
       const r = yield* browserRig;
@@ -42,8 +42,8 @@ it.effect(
       expect(sent).toBeGreaterThanOrEqual(0);
       expect(sent).toBeLessThan(r.core.order.indexOf("send Page.navigate"));
       // A call going on, however long, is the agent at work.
-      yield* r.browser.during(tab, TestClock.adjust("40 seconds"));
-      yield* TestClock.adjust("19 seconds");
+      yield* r.browser.during(tab, TestClock.adjust("6 minutes"));
+      yield* TestClock.adjust("299 seconds");
       expect(told(r, handle)).not.toContain(false);
       yield* TestClock.adjust("1 second");
       yield* r.settled(tab);
@@ -75,7 +75,7 @@ for (const [ends, end] of [
       const { tab } = yield* open(r, agent("own"));
       const handle = yield* handleIn(r, tab);
       yield* end(r, handle);
-      yield* TestClock.adjust("20 seconds");
+      yield* TestClock.adjust("5 minutes");
       yield* r.settled(tab);
       expect(told(r, handle).at(-1)).toBe(false);
     }),
@@ -89,7 +89,7 @@ it.effect(
       const own = agent("own");
       const { tab } = yield* open(r, own);
       const handle = yield* handleIn(r, tab);
-      yield* TestClock.adjust("20 seconds");
+      yield* TestClock.adjust("5 minutes");
       yield* r.settled(tab);
       const frame = yield* Deferred.make<object>();
       r.core.knobs.instead = ({ params }) =>
@@ -127,7 +127,7 @@ it.effect("a guest drawn anew is told it is seen only while the agent is at work
       return told(r, handle).slice(before);
     });
     expect(yield* anew).toEqual([true]);
-    yield* TestClock.adjust("20 seconds");
+    yield* TestClock.adjust("5 minutes");
     yield* r.settled(tab);
     expect(yield* anew).toEqual([]);
   }),
@@ -142,14 +142,14 @@ it.effect(
       const own = agent("own");
       const persons = yield* r.tab();
       const { tab: agents } = yield* open(r, own);
-      /** `call` tells the tab's page it is seen, and 20 s after it no longer. */
+      /** `call` tells the tab's page it is seen, and 5 min after it no longer. */
       const rests = <E>(tab: string, call: Effect.Effect<string, E, Call>) =>
         Effect.gen(function* () {
           const handle = yield* handleIn(r, tab);
-          yield* TestClock.adjust("20 seconds");
+          yield* TestClock.adjust("5 minutes");
           yield* through(r.calling(own, call));
           expect(told(r, handle).at(-1)).toBe(true);
-          yield* TestClock.adjust("20 seconds");
+          yield* TestClock.adjust("5 minutes");
           yield* r.settled(tab);
           expect(told(r, handle).at(-1)).toBe(false);
         });
@@ -158,15 +158,16 @@ it.effect(
       const before = told(r, personsPage).length;
       yield* through(r.calling(own, r.tools.logs({ tab: persons, kind: "console" })));
       expect(told(r, personsPage)).toHaveLength(before);
-      // Seen for as long as it records, not 20 s of it.
+      // Seen for as long as it records.
       const recorded = yield* handleIn(r, agents);
-      yield* TestClock.adjust("20 seconds");
+      yield* TestClock.adjust("5 minutes");
       yield* r.settled(agents);
       yield* through(r.calling(own, r.tools.record({ tab: agents, action: "start" })));
       yield* TestClock.adjust("40 seconds");
       yield* r.settled(agents);
       expect(told(r, recorded).at(-1)).toBe(true);
       yield* through(r.calling(own, r.tools.record({ tab: agents, action: "stop" })));
+      yield* TestClock.adjust("5 minutes");
       yield* r.settled(agents);
       expect(told(r, recorded).at(-1)).toBe(false);
     }),
@@ -183,7 +184,7 @@ it.effect("a tab an agent's page opened is seen as it loads, then rests with no 
     yield* r.until(opened, (each) => each.page.state === "open" && each.page.arrived);
     const handle = yield* handleIn(r, opened);
     expect(told(r, handle)).toEqual([true]);
-    yield* TestClock.adjust("20 seconds");
+    yield* TestClock.adjust("5 minutes");
     yield* r.settled(opened);
     expect(told(r, handle)).toEqual([true, false]);
   }),
@@ -205,7 +206,7 @@ it.effect("a resting page's dialog is answered at once: the page hears nothing u
     const own = agent("own");
     const { tab } = yield* open(r, own);
     const handle = yield* handleIn(r, tab);
-    yield* TestClock.adjust("20 seconds");
+    yield* TestClock.adjust("5 minutes");
     yield* r.settled(tab);
     // The dialog holds the page: Chromium answers nothing of it but the dialog's own.
     r.core.knobs.instead = ({ method }) =>
@@ -241,7 +242,7 @@ it.effect("a page a dialog holds rests only once that is answered: told before, 
       params: { url: "https://a.test/", message: "Sure?", type: "confirm", defaultPrompt: "" },
     });
     yield* r.until(tab, (each) => each.page.state === "open" && !!each.page.now?.dialog);
-    yield* TestClock.adjust("30 seconds");
+    yield* TestClock.adjust("6 minutes");
     yield* r.settled(tab);
     expect(told(r, handle)).not.toContain(false);
     r.core.emit({ type: "cdp", handle, method: "Page.javascriptDialogClosed", params: {} });

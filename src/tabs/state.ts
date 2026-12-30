@@ -15,6 +15,9 @@ import type { BrowserView, LogLine, NoteView, PageMenu, ProfileView, TabView } f
 /** How long an agent's tab shows it acting after its last call, and working after that. */
 export const ACTING_MS = 2_000;
 export const WORKING_MS = 20_000;
+/** How long after an agent's last call its page rests: it hears it lost focus
+ * then, so a menu the agent left open for its next step may close. */
+export const REST_MS = 5 * 60_000;
 
 /** Why a tab's page wasn't made: Matter refused it. An agent gone as its page
  * was made is its own call's failure, never the tab's. */
