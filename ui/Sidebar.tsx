@@ -127,7 +127,7 @@ export function Sidebar({
       data-phone={phone ? "" : undefined}
     >
       {phone ? (
-        <PhoneBar phone={phone} profiles={profiles} onNew={create} search={search} />
+        <PhoneBar phone={phone} profiles={profiles} onNew={onNew} search={search} />
       ) : (
         <div className="browser-sidebar-head">
           {search}
@@ -177,16 +177,12 @@ function PhoneBar({
   search: ReactNode;
 }) {
   const computer = useComputer();
-  const { picked } = useSidebar();
   const named = profiles.filter((profile) => !profile.default);
   const more: MenuGroups = [
     named.map(({ id, name }) => ({
       label: `New tab in ${name}`,
       icon: "add" as const,
-      onSelect: () => {
-        phone.onNewIn(id);
-        picked();
-      },
+      onSelect: () => phone.onNewIn(id),
     })),
     [
       {

@@ -34,7 +34,9 @@ function Tabs({ place, client }: LayoutProps<typeof views>) {
   const show = (tab: string) => navigate("browse", { tab });
   const openNew = async (profile: string | undefined) => {
     const opened = await opening.run(profile ? { profile } : {});
-    if (opened.ok) show(opened.value.id);
+    if (!opened.ok) return;
+    show(opened.value.id);
+    picked();
   };
   return (
     <Sidebar

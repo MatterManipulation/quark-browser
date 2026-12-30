@@ -74,6 +74,7 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   const atComputer = useHere();
   // There the tab is a page of its own, over the list (`Layout`).
   const phone = useOnPhone();
+  const { showList } = useSidebar();
   const view = useLive(browserService.view);
   const [search] = useSetting(settings.search);
   const markNoteCall = useCall(browserService.markNote);
@@ -146,7 +147,9 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
     waiting.has(tab.id) ? { ...tab, state: { state: "ready" as const } } : tab,
   );
   const profiles = view?.profiles ?? [];
-  const front: TabView | undefined = tabs.find((tab) => tab.id === params.tab) ?? tabs[0];
+  // On a phone a page is of the tab picked alone, never of one beside it.
+  const front: TabView | undefined =
+    tabs.find((tab) => tab.id === params.tab) ?? (phone ? undefined : tabs[0]);
   const awayPlace = useAwayPlace(phone ? undefined : front);
   // The page drawn is the person's own view: what the tab's page does there is no word of it.
   const { view: shownView } = awayPlace;
@@ -234,13 +237,16 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   };
   // The tab in front closed elsewhere (an agent closed its own, another
   // window closed it): the window goes on to its neighbour and says so, so
-  // Matter's record of the window names a tab that is there.
+  // Matter's record of the window names a tab that is there. On a phone it
+  // returns to the list, closed here or elsewhere.
   const before = useRef(tabs);
   useEffect(() => {
     const gone = goneFront(before.current, tabs, params.tab);
     before.current = tabs;
-    if (gone) navigate("browse", gone);
-  }, [tabs, params.tab, navigate]);
+    if (!gone) return;
+    if (phone) showList();
+    else navigate("browse", gone);
+  }, [tabs, params.tab, navigate, phone, showList]);
 
   const openTab = async (input: { profile?: string; url?: string; text?: string } = {}) => {
     setProblem(undefined);
@@ -292,7 +298,7 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   const close = async (id: string) => {
     const after = afterClosing(tabs, id, front?.id);
     try {
-      if (!(await closeCall.run({ id })).ok) return;
+      if (!(await closeCall.run({ id })).ok || phone) return;
       if (after.show) {
         navigate("browse", { tab: after.show });
         focusPage(after.show);

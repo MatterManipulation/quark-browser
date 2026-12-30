@@ -8,6 +8,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test, vi } from "vitest";
 import { browserService } from "../src/service.js";
 import type { TabView } from "../src/view.js";
+import { BrowsePlace } from "../ui/BrowsePlace.js";
+import { Layout } from "../ui/Layout.js";
 import { PhoneTab, standing } from "../ui/PhoneTab.js";
 import { Sidebar } from "../ui/Sidebar.js";
 import { views } from "../ui/views.js";
@@ -29,12 +31,12 @@ afterEach(() => {
   root = undefined;
 });
 
-/** Draws `node` in a compact page's window of the first of `computers`, away from it. */
+/** Draws `node` in a phone's window of the first of `computers`, away from it. */
 async function draw(
   [own, ...others]: [ReturnType<typeof computer>, ...ReturnType<typeof computer>[]],
   node: ReactNode,
 ) {
-  const frame = testFrame({ compact: true });
+  const frame = testFrame({ hand: true });
   const peers = testPeers([{ ...own, here: false }, ...others], { views });
   const at = { view: "browse" as const, params: {} };
   root ??= createRoot(document.body.appendChild(document.createElement("div")));
@@ -204,6 +206,70 @@ test("a new tab on a phone lists the last pages by title, then address, and goes
   expect(studio.run.callsOf(browserService.go)).toEqual([
     { id: "babcdef01", url: "https://shop.test/cart", press: true },
   ]);
+});
+
+/** Browser's own places on a phone, at the tab `id`, its row pressed. */
+const atTab = async (studio: ReturnType<typeof computer>, id: string, title: string) => {
+  const params = { tab: id };
+  const client = testClient();
+  const frame = await draw(
+    [studio],
+    <Layout place={{ view: "browse", params }} client={client}>
+      <BrowsePlace params={params} client={client} />
+    </Layout>,
+  );
+  expect(shows(frame)).toBe("list");
+  await press(title);
+  expect(shows(frame)).toBe("tab");
+  return frame;
+};
+/** The page that shows: New tab is the list's bar's alone. */
+const shows = (frame: Awaited<ReturnType<typeof draw>>) =>
+  frame.actions().dock?.label === "New tab" ? "list" : "tab";
+const orders = tabOf({ id: "bb", title: "Orders" });
+
+test("closing a tab from its page on a phone returns to the list, not to the tab beside it", async () => {
+  const studio = computer("studio", [tabOf(), orders]);
+  studio.run.on(browserService.close, () =>
+    studio.run.set(browserService.view, { ...studio.view, tabs: [orders] }),
+  );
+  const frame = await atTab(studio, tabOf().id, "Cart");
+  await press("Close tab");
+  expect(studio.run.callsOf(browserService.close)).toEqual([{ id: tabOf().id }]);
+  expect(shows(frame)).toBe("list");
+  expect(rows()).toEqual([["Orders", "shop.test/cart"]]);
+  // Nothing of the tab beside it shows as the closed one's page leaves.
+  expect(document.querySelector(".browser-phone")?.textContent).not.toContain("Open in Matter");
+});
+
+test("a tab closed elsewhere while its page shows on a phone returns to the list; another's closing leaves it", async () => {
+  const studio = computer("studio", [tabOf(), orders]);
+  const frame = await atTab(studio, tabOf().id, "Cart");
+  const only = (tabs: TabView[]) =>
+    act(async () => studio.run.set(browserService.view, { ...studio.view, tabs }));
+  await only([tabOf()]);
+  expect(shows(frame)).toBe("tab");
+  await only([]);
+  expect(shows(frame)).toBe("list");
+});
+
+test("New tab on a phone goes to the tab's page once it opened, and stays at the list to say why it didn't", async () => {
+  const studio = computer("studio", [orders]);
+  const client = testClient();
+  const frame = await draw(
+    [studio],
+    <Layout place={{ view: "browse", params: {} }} client={client}>
+      <BrowsePlace params={{}} client={client} />
+    </Layout>,
+  );
+  studio.run.on(browserService.open, () => {
+    throw new Error("No room");
+  });
+  await act(async () => frame.actions().dock?.onSelect?.());
+  expect(shows(frame)).toBe("list");
+  studio.run.on(browserService.open, () => ({ id: "cc" }) as never);
+  await act(async () => frame.actions().dock?.onSelect?.());
+  expect(shows(frame)).toBe("tab");
 });
 
 test("a tab an agent drives can be taken over from a phone whether or not the agent acts right then", async () => {
