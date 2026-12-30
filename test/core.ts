@@ -75,6 +75,8 @@ interface FakePage {
     aimed: number;
     judging: "press" | "move";
     answers: (true | number)[];
+    /** The operation whose word ends it. */
+    name?: unknown;
   };
 }
 
@@ -335,6 +337,7 @@ export function fakeCore() {
           aimed: over ?? node,
           judging: args[3].value === "move" ? "move" : "press",
           answers: [],
+          name: args[4]?.value,
         };
       return "ok";
     }
@@ -492,6 +495,12 @@ export function fakeCore() {
         return { backendNodeId: nodeAt({ x: Number(params.x), y: Number(params.y) }) };
       case "Runtime.evaluate": {
         const expression = String(params.expression);
+        // An operation's word that its landing watch is over: its own, when it names one.
+        if (expression.includes("browser.landed")) {
+          const name = /\("([^"]*)"\)$/.exec(expression)?.[1];
+          if (name === undefined || name === page.landing?.name) delete page.landing;
+          return { result: {} };
+        }
         if (expression.includes("browser.quiet"))
           return {
             result: {

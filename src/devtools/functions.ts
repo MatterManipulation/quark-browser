@@ -19,10 +19,11 @@ const LANDING = `Symbol.for("browser.landed")`;
  * is the page's body or root, which hold everything), or `aimed` is inside a
  * closed shadow tree whose host the page names in its stead (a date field's
  * day box). One answer per press is kept, in the window of the world it runs
- * in (the element's may be a frame's), until its `stop`: no later press, the
- * person's own say, is heard, and nothing here holds the page's elements.
+ * in (the element's may be a frame's), until its operation, `name`, ends
+ * (`STOP_LANDING`): the person's own presses aren't heard after it, and
+ * nothing here holds the page's elements.
  */
-export const NOTE_LANDING = `function (aimed, judging) {
+export const NOTE_LANDING = `function (aimed, judging, name) {
   const view = this.ownerDocument.defaultView;
   const key = ${LANDING};
   if (window[key]) window[key].stop();
@@ -43,29 +44,33 @@ export const NOTE_LANDING = `function (aimed, judging) {
   view.addEventListener(kind, heard, true);
   window[key] = {
     answers,
+    name,
     stop: () => {
-      view.removeEventListener(kind, heard, true);
+      // First: a frame gone on to another site takes no more calls.
       delete window[key];
+      view.removeEventListener(kind, heard, true);
     },
   };
 }`;
 /** The first of the watched presses (or the move) that didn't reach where it
  * was aimed: which, of how many, and whether it reached the page's body;
  * null when each reached it, or none was heard (a page that stopped the
- * event before Browser's listener), and the watch is over. */
+ * event before Browser's listener). */
 export const LANDED = `function () {
   const watch = window[${LANDING}];
   const answers = watch ? watch.answers : [];
   const missed = answers.findIndex((answer) => answer !== true);
-  if (watch && missed < 0) watch.stop();
   return missed < 0 ? null : { press: missed + 1, of: answers.length, body: answers[missed].body };
 }`;
 /** The element the watched `press` (counting from 1) reached. */
 export const LANDED_ON = `function (press) {
   return window[${LANDING}].answers[press - 1].hit;
 }`;
-/** Ends the watch of an action that ended before its answer was read, or missed. */
-export const STOP_LANDING = `window[${LANDING}]?.stop()`;
+/** Ends the watch of the operation `name`, and no other's. */
+export const STOP_LANDING = `function (name) {
+  const watch = window[${LANDING}];
+  if (watch && watch.name === name) watch.stop();
+}`;
 /** Text into the element, as typing would put it, and only there: in one
  * turn of the page's own, it takes the keyboard, is checked to hold it (a
  * page that moves it at once gets nothing), selects what it holds when
@@ -193,13 +198,13 @@ export const PICKS_FILE = `function () {
  * whether `over` (when distinct) belongs to the same target, whether the
  * element is disabled or opens a file picker, and (when `judging` is given)
  * watches where the input about to follow lands. */
-export const PREPARE_ACT = `function (over, checkDisabled, checkFile, judging) {
+export const PREPARE_ACT = `function (over, checkDisabled, checkFile, judging, name) {
   const contains = (${CONTAINS});
   if (over && !contains.call(this, over) && !contains.call(over, this)) return "covered";
   if (checkDisabled && (${DISABLED}).call(this)) return "disabled";
   if (checkFile && (${PICKS_FILE}).call(this)) return "file-picker";
   if (judging) {
-    try { (${NOTE_LANDING}).call(this, over || this, judging); }
+    try { (${NOTE_LANDING}).call(this, over || this, judging, name); }
     catch { return "ok-unnoted"; }
   }
   return "ok";

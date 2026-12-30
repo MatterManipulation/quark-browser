@@ -3,7 +3,6 @@
 import type { WebHandle } from "@matter/sdk";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -478,10 +477,11 @@ const acted = (inner: Inner, at: At, action: WebAction) =>
  * nothing waits on it and nothing takes it back: Matter takes nothing more
  * from Browser while it waits for a command taken back to end. */
 const lettingGo = <A, E, R>(inner: Inner, at: At, work: Effect.Effect<A, E, R>) =>
-  Effect.onExit(work, (exit) =>
+  Effect.ensuring(
+    work,
     until(at.surface, ({ dialog }) => dialog === undefined).pipe(
       Effect.andThen(found(inner, at.surface)),
-      Effect.flatMap(({ link }) => letGo(link, at.link.objects, Exit.isFailure(exit))),
+      Effect.flatMap(({ link }) => letGo(link, at.link.objects)),
       Effect.retry({ while: (failure) => failure instanceof PageChanged }),
       Effect.ignore,
       Effect.forkDetach({ startImmediately: true }),

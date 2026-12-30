@@ -14,11 +14,12 @@ const run = (source: string) =>
 const noteLanding = run(NOTE_LANDING);
 const landed = run(LANDED);
 const landedOn = run(LANDED_ON);
+const stopLanding = run(STOP_LANDING);
 const KEY = Symbol.for("browser.landed");
 
 const frames: HTMLIFrameElement[] = [];
 afterEach(() => {
-  new Function(STOP_LANDING)();
+  stopLanding(undefined);
   for (const frame of frames.splice(0)) frame.remove();
 });
 
@@ -85,8 +86,8 @@ test("a press that reached its button is reached, though the button's handler th
   });
   press(now);
   expect(handled).toBe(1);
-  expect(answers()).toEqual([true]);
   expect(landed.call(button)).toBeNull();
+  expect(answers()).toEqual([true]);
 });
 
 test("a press on an element its own handler removes is reached", () => {
@@ -95,8 +96,8 @@ test("a press on an element its own handler removes is reached", () => {
   noteLanding.call(button, button, "press");
   button.addEventListener("mousedown", () => button.remove());
   press(button);
-  expect(answers()).toEqual([true]);
   expect(landed.call(button)).toBeNull();
+  expect(answers()).toEqual([true]);
 });
 
 test("each press of a double click is decided: the second, on the body once the button moved, is told", () => {
@@ -163,41 +164,40 @@ test("a hover is decided by its first move alone", () => {
   expect(answers()).toEqual([true]);
 });
 
-test("a watch whose answer was read hears nothing more, the person's next press say, and keeps nothing", () => {
-  const { doc, press, listening } = page('<button id="b">Count</button>');
+test("an operation's end ends its own watch, in a frame's window too: the person's next press isn't heard, and nothing is kept", () => {
+  const { doc, press, answers, listening } = page('<button id="b">Count</button>');
   const button = doc.getElementById("b") as HTMLElement;
-  noteLanding.call(button, button, "press");
-  expect(listening()).toBe(1);
+  noteLanding.call(button, button, "press", "one");
   press(button);
   expect(landed.call(button)).toBeNull();
+  // Called in Browser's world, whose window isn't the frame's.
+  stopLanding("one");
   // The listener goes too: what it closes over would keep the button's view.
   expect(listening()).toBe(0);
   expect(KEY in window).toBe(false);
   press(doc.body);
-  expect(landed.call(button)).toBeNull();
+  expect(answers()).toEqual([]);
 });
 
-test("a watch never read, or one a press missed, ends when Browser says so, in a frame's window too", () => {
+test("the end of an earlier operation leaves the next one's watch: its miss is still told", () => {
   const { doc, press, listening } = page('<button id="b">Count</button>');
   const button = doc.getElementById("b") as HTMLElement;
-  noteLanding.call(button, button, "press");
+  noteLanding.call(button, button, "press", "one");
+  noteLanding.call(button, button, "press", "two");
+  // The next watch took the first's place.
+  expect(listening()).toBe(1);
+  stopLanding("one");
   press(doc.body);
   expect(landed.call(button)).toEqual({ press: 1, of: 1, body: true });
-  expect(landedOn.call(button, 1)).toBe(doc.body);
-  // Run as an expression of Browser's world, whose window isn't the frame's.
-  new Function(STOP_LANDING)();
-  expect(listening()).toBe(0);
-  expect(KEY in window).toBe(false);
-  // With no watch there is nothing to end.
-  new Function(STOP_LANDING)();
 });
 
-test("the next action's watch takes the place of one left behind", () => {
-  const { doc, press, answers, listening } = page('<button id="b">Count</button>');
+test("a watch in a frame that went on to another site ends too, though its window takes no more calls", () => {
+  const { view, doc } = page('<button id="b">Sign in</button>');
   const button = doc.getElementById("b") as HTMLElement;
-  noteLanding.call(button, button, "move");
-  noteLanding.call(button, button, "press");
-  expect(listening()).toBe(1);
-  press(button);
-  expect(answers()).toEqual([true]);
+  noteLanding.call(button, button, "press", "one");
+  view.removeEventListener = () => {
+    throw new DOMException("Blocked a frame", "SecurityError");
+  };
+  expect(() => stopLanding("one")).toThrow("Blocked a frame");
+  expect(KEY in window).toBe(false);
 });
