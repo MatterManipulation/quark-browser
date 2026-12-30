@@ -199,7 +199,7 @@ it.effect("a page made for an agent is told once that it is seen, its first read
   }),
 );
 
-it.effect("a resting page's dialog is answered at once: it draws nothing until then", () =>
+it.effect("a resting page's dialog is answered at once: the page hears nothing until then", () =>
   Effect.gen(function* () {
     const r = yield* browserRig;
     const own = agent("own");
@@ -207,8 +207,9 @@ it.effect("a resting page's dialog is answered at once: it draws nothing until t
     const handle = yield* handleIn(r, tab);
     yield* TestClock.adjust("20 seconds");
     yield* r.settled(tab);
-    r.core.knobs.instead = ({ params }) =>
-      String(params.expression).includes("requestAnimationFrame") ? Effect.never : undefined;
+    // The dialog holds the page: Chromium answers nothing of it but the dialog's own.
+    r.core.knobs.instead = ({ method }) =>
+      method === EMULATION || method.startsWith("Runtime.") ? Effect.never : undefined;
     r.core.emit({
       type: "cdp",
       handle,
@@ -217,7 +218,36 @@ it.effect("a resting page's dialog is answered at once: it draws nothing until t
     });
     yield* r.until(tab, (each) => each.page.state === "open" && !!each.page.now?.dialog);
     yield* r.calling(own, r.tools.dialog({ tab, accept: true }));
-    expect(told(r, handle).at(-1)).toBe(true);
     expect(r.core.sent.some(({ method }) => method === "Page.handleJavaScriptDialog")).toBe(true);
+    // Once it is gone, the next call tells the page it is seen.
+    r.core.knobs.instead = () => undefined;
+    r.core.emit({ type: "cdp", handle, method: "Page.javascriptDialogClosed", params: {} });
+    yield* r.until(tab, (each) => each.page.state === "open" && !each.page.now?.dialog);
+    yield* r.calling(own, r.tools.snapshot({ tab }));
+    expect(told(r, handle).at(-1)).toBe(true);
+  }),
+);
+
+it.effect("a page a dialog holds rests only once that is answered: told before, neither ends", () =>
+  Effect.gen(function* () {
+    const r = yield* browserRig;
+    const own = agent("own");
+    const { tab } = yield* open(r, own);
+    const handle = yield* handleIn(r, tab);
+    r.core.emit({
+      type: "cdp",
+      handle,
+      method: "Page.javascriptDialogOpening",
+      params: { url: "https://a.test/", message: "Sure?", type: "confirm", defaultPrompt: "" },
+    });
+    yield* r.until(tab, (each) => each.page.state === "open" && !!each.page.now?.dialog);
+    yield* TestClock.adjust("30 seconds");
+    yield* r.settled(tab);
+    expect(told(r, handle)).not.toContain(false);
+    r.core.emit({ type: "cdp", handle, method: "Page.javascriptDialogClosed", params: {} });
+    yield* r.until(tab, (each) => each.page.state === "open" && !each.page.now?.dialog);
+    yield* TestClock.adjust("1 second");
+    yield* r.settled(tab);
+    expect(told(r, handle).at(-1)).toBe(false);
   }),
 );

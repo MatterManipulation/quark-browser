@@ -124,18 +124,19 @@ const found = (inner: Inner, surface: Surface) =>
  * document it goes on to meanwhile. */
 const attending = (inner: Inner, surface: Surface, on: boolean) =>
   found(inner, surface).pipe(
-    Effect.flatMap(({ link, record }) =>
-      // One its dialog holds draws nothing until that is answered.
-      attend(link, on).pipe(Effect.andThen(on && !record.dialog ? caughtUp(link) : Effect.void)),
+    Effect.flatMap(({ link }) =>
+      attend(link, on).pipe(Effect.andThen(on ? caughtUp(link) : Effect.void)),
     ),
     Effect.retry({ while: (failure) => failure instanceof PageChanged }),
   );
 
 /** The page thinks it is seen, and has drawn since, before anything of an
- * agent's reaches it. */
+ * agent's reaches it. One its dialog holds hears nothing until that is
+ * answered: the next call tells it. */
 const attended = (inner: Inner, surface: Surface) =>
   Effect.gen(function* () {
-    if ((yield* SubscriptionRef.get(surface.record)).attended) return;
+    const record = yield* SubscriptionRef.get(surface.record);
+    if (record.attended || record.dialog) return;
     yield* attending(inner, surface, true);
     yield* change(surface, (record) => ({ ...record, attended: true }));
   });
@@ -144,6 +145,8 @@ const attended = (inner: Inner, surface: Surface) =>
 export const rest = (inner: Inner, handle: WebHandle) =>
   Effect.gen(function* () {
     const surface = yield* need(inner, handle);
+    // Told while a dialog holds the page, it would keep the dialog's answer waiting.
+    yield* until(surface, ({ dialog }) => !dialog);
     yield* change(surface, (record) => ({ ...record, attended: false }));
     yield* ready(inner, surface);
     yield* attending(inner, surface, false);
