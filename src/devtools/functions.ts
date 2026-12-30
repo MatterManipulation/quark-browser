@@ -304,17 +304,17 @@ export const WAIT_FOR = `function (text, gone, ms) {
 /** Starts a quiet watcher in Browser's isolated world: tracks the latest
  * DOM mutation or scroll timestamp with no in-page setTimeout, so background
  * tabs are never throttled to 1,000 ms and no CDP evaluate sits open across waits.
- * What was changing without a break for a second before the action, begun
- * `ago` ms ago (a clock, a ticker, an animation), is the page's own, and never
- * waited for. */
+ * Text or an attribute that was changing without a break for a second before
+ * the action, begun `ago` ms ago (a clock, a ticker, an animation), is the
+ * page's own, and never waited for. An element that comes or goes always is. */
 export const WATCH_QUIET = `function (ago) {
   const key = Symbol.for("browser.quiet");
   if (window[key]) return window[key].start(ago);
-  // Since when each part of a node (its children, its text, one attribute)
+  // Since when each part of a node (its text, one attribute)
   // changes without a break, and when it last did. A second without one is
   // a break: reading a huge page holds its scripts for most of that.
   const beats = new WeakMap();
-  let began, last, active;
+  let began, asked, last, active;
   // When something of the page's own last changed.
   let steadyAt = -Infinity;
   // What changed since the page last came to rest and isn't its own: once
@@ -324,12 +324,18 @@ export const WATCH_QUIET = `function (ago) {
     last = performance.now();
     active = true;
   };
+  const isElement = (node) => node.nodeType === 1;
   const observer = new MutationObserver((records) => {
     const now = performance.now();
-    // No action came for a minute: the page is let be.
-    if (now - began > 60000) return entry.stop();
+    // No action came for 20 s: the page is let be.
+    if (now - asked > 20000) return entry.stop();
     let own = true;
-    for (const { target, type, attributeName } of records) {
+    for (const record of records) {
+      const { target, type, attributeName } = record;
+      if (type === "childList" && [...record.addedNodes, ...record.removedNodes].some(isElement)) {
+        own = false;
+        continue;
+      }
       if (!beats.has(target)) beats.set(target, new Map());
       const parts = beats.get(target);
       const part = attributeName ?? type;
@@ -347,7 +353,7 @@ export const WATCH_QUIET = `function (ago) {
   });
   const entry = {
     start(ago) {
-      last = performance.now();
+      last = asked = performance.now();
       began = last - ago;
       active = false;
       // What the action changed already, as its input landed, stays waited for.

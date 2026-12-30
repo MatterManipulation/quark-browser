@@ -137,8 +137,8 @@ const onTickingPage = async (
     await check({ clock, stop: () => clearInterval(ticking) });
   } finally {
     clearInterval(ticking);
-    // The watcher lets a page be that no action comes to for a minute.
-    await vi.advanceTimersByTimeAsync(61_000);
+    // The watcher lets a page be that no action comes to for 20 s.
+    await vi.advanceTimersByTimeAsync(21_000);
     document.body.append("last");
     await vi.advanceTimersByTimeAsync(0);
     expect(watcher()).toBe(undefined);
@@ -199,12 +199,65 @@ test("only the part of an element that changes by itself is the page's own: what
     }, 50);
     await quietAfter();
     expect(await quietAfter()).toBe(120);
-    const before = document.body.children.length;
-    every90(6, () => document.body.append(document.createElement("p")));
-    expect(await quietAfter()).toBeGreaterThanOrEqual(6 * 90 + 120);
-    expect(document.body.children.length).toBe(before + 6);
+    for (const added of [() => document.createElement("p"), () => "text"]) {
+      const before = document.body.childNodes.length;
+      every90(6, () => document.body.append(added()));
+      expect(await quietAfter()).toBeGreaterThanOrEqual(6 * 90 + 120);
+      expect(document.body.childNodes.length).toBe(before + 6);
+    }
     clearInterval(animating);
     expect(clock.isConnected).toBe(true);
+  });
+});
+
+test("an element that comes or goes is waited for, even in the very element whose text changes by itself", async () => {
+  await onTickingPage(async ({ clock, stop }) => {
+    stop();
+    clock.textContent = "0";
+    const ticking = setInterval(() => {
+      clock.firstChild?.replaceWith(String(performance.now()));
+    }, 100);
+    try {
+      await quietAfter();
+      expect(await quietAfter()).toBe(120);
+      every90(6, () => clock.append(document.createElement("b")));
+      expect(await quietAfter()).toBeGreaterThanOrEqual(6 * 90 + 120);
+      expect(clock.children.length).toBe(6);
+      every90(6, () => clock.lastElementChild?.remove());
+      expect(await quietAfter()).toBeGreaterThanOrEqual(6 * 90 + 120);
+      expect(clock.children.length).toBe(0);
+    } finally {
+      clearInterval(ticking);
+    }
+  });
+});
+
+test("a list drawn anew all the time is never passed over: what an action puts in it is there when the wait ends", async () => {
+  vi.useFakeTimers();
+  document.body.innerHTML = `<ul id="list"></ul>`;
+  const list = document.getElementById("list") as HTMLElement;
+  let result = "none";
+  const drawing = setInterval(() => {
+    list.innerHTML = `<li>${performance.now()}</li><li id="result">${result}</li>`;
+  }, 100);
+  try {
+    await quietAfter();
+    setTimeout(() => {
+      result = "saved";
+    }, 700);
+    expect(await quietAfter()).toBe(3_000);
+    expect(document.getElementById("result")?.textContent).toBe("saved");
+  } finally {
+    clearInterval(drawing);
+    vi.useRealTimers();
+  }
+});
+
+test("a clock is still known after 15 s without an action", async () => {
+  await onTickingPage(async () => {
+    await quietAfter();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(await quietAfter()).toBe(120);
   });
 });
 
@@ -219,6 +272,12 @@ test("what an action started is its own however long its input took to land", as
     await vi.advanceTimersByTimeAsync(1_500);
     await quietAfter(1_500);
     expect(out.textContent).toBe("step 25");
+    // Nor is a wait given up that begins long after its action did.
+    every90(6, (at) => {
+      out.textContent = `late step ${at}`;
+    });
+    await quietAfter(25_000);
+    expect(out.textContent).toBe("late step 6");
   });
 });
 
