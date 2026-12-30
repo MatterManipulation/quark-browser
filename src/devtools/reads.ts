@@ -30,8 +30,10 @@ const GUARDS = [CHROME_GLOBALS, PASSKEY_GUARD, FULLSCREEN, PROMPT_RETURNS_NULL]
 export type ChromeIdentity = NonNullable<ReturnType<typeof chromeIdentity>>;
 
 /** Chromium keeps what a page downloads for DevTools to read, about 100 MB a
- * page and past the page's leaving; Browser reads only what was asked and answered. */
-const UNKEPT = { maxTotalBufferSize: 0, maxResourceBufferSize: 0 };
+ * page and past the page's leaving, and tells what it posts, twice over, in
+ * the event of each request. Browser reads only what was asked and answered.
+ * (0 would mean no limit for what is posted.) */
+const UNKEPT = { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 1 };
 
 /**
  * The page's DevTools domains, enabled once for each guest, and every change

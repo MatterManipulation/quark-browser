@@ -72,7 +72,11 @@ it.effect("what a page downloads is heard of and not kept, in a guest made anew 
     const asked = () => r.core.sent.filter((each) => each.method === "Network.enable");
     yield* r.until(handle, (state) => !state.loading && asked().length === 2);
     for (const { params } of asked())
-      expect(params).toEqual({ maxTotalBufferSize: 0, maxResourceBufferSize: 0 });
+      expect(params).toEqual({
+        maxTotalBufferSize: 0,
+        maxResourceBufferSize: 0,
+        maxPostDataSize: 1,
+      });
   }),
 );
 
