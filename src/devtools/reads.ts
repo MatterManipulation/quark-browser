@@ -64,9 +64,14 @@ export const enable = Effect.fn(function* (
       link.send("Page.enable"),
       // Where a log was made is all Browser reads of its stack (`consoleCalled`);
       // the page's own errors keep theirs. Refused until the domain is on.
-      link
-        .send("Runtime.enable")
-        .pipe(Effect.andThen(link.send("Runtime.setMaxCallStackSizeToCapture", { size: 1 }))),
+      link.send("Runtime.enable").pipe(
+        Effect.andThen(
+          link
+            .send("Runtime.setMaxCallStackSizeToCapture", { size: 1 })
+            // An experimental command: a Chromium without it only sends more.
+            .pipe(Effect.catchIf(commandFailed, () => Effect.void)),
+        ),
+      ),
       link.send("Network.enable"),
       link.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
       needsWhite

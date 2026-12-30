@@ -460,3 +460,32 @@ it.effect(
       expect(cancelled).toBe(false);
     }),
 );
+
+it.effect(
+  "pages one after the other, each logging, are asked at their own pace and no oftener",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.made();
+      for (const at of [1, 2, 3, 4]) {
+        logs(r, handle, OBJECT);
+        yield* r.heard(handle);
+        yield* TestClock.adjust("200 millis");
+        r.core.wander(handle, `https://a.test/${at}`);
+        yield* r.until(handle, (state) => state.url === `https://a.test/${at}` && !state.loading);
+      }
+      // What the pages gone by asked for ends; the last is asked once a second.
+      for (let n = 0; n < 20; n += 1) {
+        logs(r, handle, OBJECT);
+        yield* r.heard(handle);
+        yield* TestClock.adjust("100 millis");
+      }
+      const before = lettingGo(r).length;
+      for (let n = 0; n < 50; n += 1) {
+        logs(r, handle, OBJECT);
+        yield* r.heard(handle);
+        yield* TestClock.adjust("100 millis");
+      }
+      expect(lettingGo(r).length - before).toBeLessThanOrEqual(5);
+    }),
+);

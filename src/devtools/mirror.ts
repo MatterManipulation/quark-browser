@@ -73,8 +73,9 @@ export interface Mirror {
   readonly accessibility: boolean;
   /** Browser's script painting a plain page white in new documents, by its id. */
   readonly white?: { id: string };
-  /** Browser is about to have the page let go of what it logged (`letGo`). */
-  readonly lettingGo?: true;
+  /** Browser is about to have the document let go of what it logged (`letGo`):
+   * which time, as the last document's may still be under way. */
+  readonly lettingGo?: symbol;
   /** Browser's combined guard script is registered on this guest's new documents. */
   readonly guards?: true;
 }

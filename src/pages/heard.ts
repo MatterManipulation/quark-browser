@@ -255,15 +255,20 @@ const downloading = (inner: Inner, surface: Surface | undefined, download: CoreD
  * a command taken back to end: so this is nobody's to interrupt. */
 const lettingGo = (inner: Inner, surface: Surface) =>
   Effect.gen(function* () {
-    const going = yield* Ref.getAndUpdate(surface.mirror, (mirror) => ({
-      ...mirror,
-      lettingGo: true as const,
-    }));
-    if (going.lettingGo) return;
+    const time = Symbol();
+    const { lettingGo: now } = yield* Ref.updateAndGet(surface.mirror, (mirror) =>
+      mirror.lettingGo ? mirror : { ...mirror, lettingGo: time },
+    );
+    if (now !== time) return;
     yield* Effect.sleep(LOGGED_HELD).pipe(
       Effect.andThen(letGo(ownLink(inner, surface, ""))),
       Effect.exit,
-      Effect.andThen(Ref.update(surface.mirror, ({ lettingGo: _, ...mirror }) => mirror)),
+      Effect.andThen(
+        Ref.update(surface.mirror, (mirror) => {
+          const { lettingGo, ...rest } = mirror;
+          return lettingGo === time ? rest : mirror;
+        }),
+      ),
       Effect.forkDetach,
     );
   });
