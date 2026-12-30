@@ -98,7 +98,7 @@ const stage = <A, E, R, E2>(
  * Matter says what happened in order (the person's input before the revision
  * it moved), so a stage the person's input ended is ended by it, not by the
  * refusal. */
-const found = (inner: Inner, surface: Surface) =>
+export const found = (inner: Inner, surface: Surface) =>
   SubscriptionRef.get(surface.record).pipe(
     Effect.map((record): At => {
       const expectedRevision = record.core?.revision ?? "";

@@ -18,18 +18,14 @@ const LANDING = `Symbol.for("browser.landed")`;
  * element or the one the hit test named at its point (`aimed`, unless that
  * is the page's body or root, which hold everything), or `aimed` is inside a
  * closed shadow tree whose host the page names in its stead (a date field's
- * day box). One answer per press is kept; its listener stays for the
- * document's next steps.
+ * day box). One answer per press is kept, in the window of the world it runs
+ * in (the element's may be a frame's), until its `stop`: no later press, the
+ * person's own say, is heard, and nothing here holds the page's elements.
  */
 export const NOTE_LANDING = `function (aimed, judging) {
   const view = this.ownerDocument.defaultView;
   const key = ${LANDING};
-  if (!(key in view))
-    for (const kind of ["mousemove", "mousedown"])
-      view.addEventListener(kind, (event) => {
-        const watch = view[key];
-        if (watch && event.isTrusted) watch.heard(event);
-      }, true);
+  if (window[key]) window[key].stop();
   const target = this;
   const page = this.ownerDocument;
   const whole = (node) => node === page.body || node === page.documentElement;
@@ -41,27 +37,35 @@ export const NOTE_LANDING = `function (aimed, judging) {
   };
   const kind = judging === "move" ? "mousemove" : "mousedown";
   const answers = [];
-  view[key] = {
+  const heard = (event) => {
+    if (event.isTrusted && !(judging === "move" && answers.length)) answers.push(decide(event.composedPath()));
+  };
+  view.addEventListener(kind, heard, true);
+  window[key] = {
     answers,
-    heard: (event) => {
-      if (event.type === kind && !(judging === "move" && answers.length)) answers.push(decide(event.composedPath()));
+    stop: () => {
+      view.removeEventListener(kind, heard, true);
+      delete window[key];
     },
   };
 }`;
 /** The first of the watched presses (or the move) that didn't reach where it
  * was aimed: which, of how many, and whether it reached the page's body;
  * null when each reached it, or none was heard (a page that stopped the
- * event before Browser's listener). */
+ * event before Browser's listener), and the watch is over. */
 export const LANDED = `function () {
-  const watch = this.ownerDocument.defaultView[${LANDING}];
+  const watch = window[${LANDING}];
   const answers = watch ? watch.answers : [];
   const missed = answers.findIndex((answer) => answer !== true);
+  if (watch && missed < 0) watch.stop();
   return missed < 0 ? null : { press: missed + 1, of: answers.length, body: answers[missed].body };
 }`;
 /** The element the watched `press` (counting from 1) reached. */
 export const LANDED_ON = `function (press) {
-  return this.ownerDocument.defaultView[${LANDING}].answers[press - 1].hit;
+  return window[${LANDING}].answers[press - 1].hit;
 }`;
+/** Ends the watch of an action that ended before its answer was read, or missed. */
+export const STOP_LANDING = `window[${LANDING}]?.stop()`;
 /** Text into the element, as typing would put it, and only there: in one
  * turn of the page's own, it takes the keyboard, is checked to hold it (a
  * page that moves it at once gets nothing), selects what it holds when

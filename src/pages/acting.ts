@@ -3,6 +3,7 @@
 import type { WebHandle } from "@matter/sdk";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
@@ -20,6 +21,7 @@ import {
   heldBack,
   insertText,
   exitFullscreen as leaveFullscreen,
+  letGo,
   perform,
   pictureInPicture,
   pollQuiet,
@@ -37,12 +39,13 @@ import {
   FieldChanged,
   NoDialog,
   NotFileField,
+  PageChanged,
   TargetDisabled,
 } from "../failures.js";
 import type { PageEdit } from "../model.js";
 import { filesNamed, type Reviewed, unchanged } from "../uploads.js";
 import type { Change } from "./authority.js";
-import { type At, agentChanges, agentReads, ownChanges, ownReads } from "./enter.js";
+import { type At, agentChanges, agentReads, found, ownChanges, ownReads } from "./enter.js";
 import { change, type Inner, ownLink, readScale } from "./inner.js";
 import type {
   AgentActor,
@@ -469,11 +472,27 @@ const acted = (inner: Inner, at: At, action: WebAction) =>
     } satisfies WebActed;
   });
 
+/** `work` on the page as `at` found it, then what it held there let go,
+ * however it ended. That is sent by itself, once no dialog holds the page
+ * and again when the page moved on (the person's own click, taking it), so
+ * nothing waits on it and nothing takes it back: Matter takes nothing more
+ * from Browser while it waits for a command taken back to end. */
+const lettingGo = <A, E, R>(inner: Inner, at: At, work: Effect.Effect<A, E, R>) =>
+  Effect.onExit(work, (exit) =>
+    until(at.surface, ({ dialog }) => dialog === undefined).pipe(
+      Effect.andThen(found(inner, at.surface)),
+      Effect.flatMap(({ link }) => letGo(link, at.link.objects, Exit.isFailure(exit))),
+      Effect.retry({ while: (failure) => failure instanceof PageChanged }),
+      Effect.ignore,
+      Effect.forkDetach({ startImmediately: true }),
+    ),
+  );
+
 /** `work` on the page as `at` found it. The page's own dialog, open already
  * or whenever it opens, is its answer: it holds the page's scripts, so
  * aiming, acting and reading what came of it would all wait on it. */
-const unlessDialog = <E, R>(at: At, work: Effect.Effect<WebActed, E, R>) =>
-  work.pipe(
+const unlessDialog = <E, R>(inner: Inner, at: At, work: Effect.Effect<WebActed, E, R>) =>
+  lettingGo(inner, at, work).pipe(
     Effect.raceFirst(at.link.dialogOpened),
     Effect.catchTag("DialogOpened", () => heldByDialog(at.surface)),
   );
@@ -486,7 +505,7 @@ export const act = (
   rows: Change["rows"] = [],
 ) =>
   agentChanges(inner, handle, actor, { what: ACTED[action.kind], rows }, (at) =>
-    Effect.scoped(unlessDialog(at, acted(inner, at, action))),
+    Effect.scoped(unlessDialog(inner, at, acted(inner, at, action))),
   );
 
 /**
@@ -505,7 +524,9 @@ export const upload = (
   rows: Change["rows"] = [],
 ) =>
   Effect.gen(function* () {
-    const asked = yield* agentReads(inner, handle, actor, ({ link }) => fileField(link, node));
+    const asked = yield* agentReads(inner, handle, actor, (at) =>
+      lettingGo(inner, at, fileField(at.link, node)),
+    );
     if (!asked) return yield* new NotFileField();
     if (asked.disabled) return yield* new TargetDisabled();
     if (files.length > 1 && !asked.multiple)
@@ -515,6 +536,7 @@ export const upload = (
     return yield* agentChanges(inner, handle, actor, intent, (at) =>
       Effect.scoped(
         unlessDialog(
+          inner,
           at,
           witnessed(
             inner,
@@ -569,11 +591,15 @@ export const evaluate = (
   actor: AgentActor,
   rows: Change["rows"] = [],
 ) =>
-  agentChanges(inner, handle, actor, { what: "run a script", rows }, ({ link, surface, record }) =>
-    runScript(link, script, SCRIPT_MS, endScript(inner, surface, record.core?.document)).pipe(
+  agentChanges(inner, handle, actor, { what: "run a script", rows }, (at) =>
+    lettingGo(
+      inner,
+      at,
+      runScript(at.link, script, SCRIPT_MS, endScript(inner, at.surface, at.record.core?.document)),
+    ).pipe(
       Effect.map((value): Evaluated => ({ value })),
       Effect.raceFirst(
-        until(surface, ({ dialog }) => dialog !== undefined).pipe(
+        until(at.surface, ({ dialog }) => dialog !== undefined).pipe(
           Effect.flatMap(({ dialog }) =>
             dialog ? Effect.succeed<Evaluated>({ dialog }) : Effect.never,
           ),
