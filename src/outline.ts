@@ -65,6 +65,16 @@ export function runTogether(
     .trim();
 }
 
+/** What is said of a page too large to read, in place of what it holds. */
+export const TOO_LARGE =
+  "This page is too large to read here. In a tab you opened, evaluate can answer a part of it; or open a page that holds only that part.";
+
+/** All the outline of such a page holds. */
+export const UNREAD: Line = { depth: 0, role: "text", label: JSON.stringify(TOO_LARGE) };
+
+/** Whether an outline is that of a page too large to read. */
+export const isUnread = (lines: readonly Line[]) => lines[0] === UNREAD;
+
 export interface Outline {
   lines: Line[];
   /** Lines past the outline's length, and nodes a viewport outline left out. */

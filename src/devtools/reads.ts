@@ -5,9 +5,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { type NoteSource, noteSourceSchema } from "../annotations.js";
 import { inLayoutViewport, snapshotInView } from "../drawn.js";
-import { type AxNode, outlineOf } from "../outline.js";
+import { type AxNode, outlineOf, UNREAD } from "../outline.js";
 import { type DomSnapshot, FRAMES_READ, layoutOf, SNAPSHOT_STYLES } from "./dom.js";
-import { SOURCE_AT } from "./functions.js";
+import { HOLDS_MORE, SOURCE_AT } from "./functions.js";
 import {
   CHROME_GLOBALS,
   FULLSCREEN,
@@ -16,7 +16,15 @@ import {
   PROMPT_RETURNS_NULL,
 } from "./guards.js";
 import { chromeIdentity, IDENTITY, type PageIdentity } from "./identity.js";
-import { commandFailed, evaluate, frames, type Link, type LinkFailure, viewport } from "./link.js";
+import {
+  commandFailed,
+  evaluate,
+  frames,
+  isolated,
+  type Link,
+  type LinkFailure,
+  viewport,
+} from "./link.js";
 
 const textOf = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -172,9 +180,21 @@ export interface OutlineOptions {
   boxes?: boolean;
 }
 
+/** The most pieces (HOLDS_MORE) a page read here holds: its tree comes as
+ * one message of about 500 bytes each, and Matter's connection to its
+ * pages closes for good on one of 100 MiB. */
+const NODES_READ = 150_000;
+
 /** The page's outline, as `options` asks, with its viewport and frames: each
  * node's place comes from one layout read, so what is out of view is said. */
 export const outline = Effect.fn(function* (link: Link, options: OutlineOptions) {
+  const contextId = yield* isolated(link);
+  if (yield* evaluate<boolean>(link, `(${HOLDS_MORE})(${NODES_READ})`, { contextId })) {
+    const [viewport, frameList] = yield* Effect.all([metrics(link), frames(link)], {
+      concurrency: 2,
+    });
+    return { lines: [UNREAD], leftOut: { lines: 0, offscreen: 0 }, frames: frameList, viewport };
+  }
   if (!(yield* link.mirror).accessibility) {
     yield* link.send("Accessibility.enable");
     yield* link.remember((mirror) => ({ ...mirror, accessibility: true }));
