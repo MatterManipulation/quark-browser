@@ -4,7 +4,6 @@
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import type * as Scope from "effect/Scope";
 import { ScriptFailed, ScriptTimedOut } from "../failures.js";
 import type { Link } from "./link.js";
 
@@ -29,6 +28,19 @@ interface Evaluated {
 /** The most a script's error says, in characters. */
 const THROWN_CHARS = 1_000;
 
+/** Sends one run of a script, and never takes it back: it may never answer,
+ * and Matter takes nothing more from Browser while it waits for a command
+ * taken back to end. Whoever waits for its answer may stop at any time. */
+const sent = (link: Link, params: object) =>
+  link
+    .send<Evaluated>("Runtime.evaluate", params)
+    .pipe(
+      Effect.exit,
+      Effect.forkDetach({ startImmediately: true }),
+      Effect.flatMap(Fiber.join),
+      Effect.flatten,
+    );
+
 /**
  * Runs `script` in the page's main world, a promise awaited, its value by
  * value. DevTools' console mode (`replMode`) allows await at the top but
@@ -36,19 +48,15 @@ const THROWN_CHARS = 1_000;
  * parser refused: a parse error has a script id and no stack, and ran nothing.
  * Whoever stops waiting for it before it answers (its `ms`, the person's Stop
  * or takeover, a dialog it opened) sets off `end`, which must return at once.
- * The command itself is never cancelled, but left to `scope`, its page's: it
- * may never answer, and Matter takes nothing more from Browser while it waits
- * for a cancelled command to end.
  */
 export const runScript = Effect.fn(function* (
   link: Link,
   script: string,
   ms: number,
   end: Effect.Effect<void>,
-  scope: Scope.Scope,
 ) {
   const params = { expression: script, returnByValue: true, awaitPromise: true };
-  const run = link.send<Evaluated>("Runtime.evaluate", params).pipe(
+  const run = sent(link, params).pipe(
     Effect.flatMap((classic) => {
       const failure = classic.exceptionDetails;
       const unparsed =
@@ -56,11 +64,9 @@ export const runScript = Effect.fn(function* (
         failure.scriptId !== undefined &&
         failure.stackTrace === undefined;
       return unparsed && script.includes("await")
-        ? link.send<Evaluated>("Runtime.evaluate", { ...params, replMode: true })
+        ? sent(link, { ...params, replMode: true })
         : Effect.succeed(classic);
     }),
-    Effect.forkIn(scope),
-    Effect.flatMap(Fiber.join),
     Effect.onInterrupt(() => end),
   );
   const ran = yield* Effect.timeoutOption(run, ms);

@@ -7,6 +7,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import { VALUE_CHARS } from "../src/agents/acting.js";
 import type { AgentActor } from "../src/pages/model.js";
 import { BUDGET } from "../src/reading.js";
@@ -200,4 +201,79 @@ it.effect(
         "A confirm dialog opened: \"Delete it?\", so the script's value didn't come back. Answer it with dialog.",
       );
     }),
+);
+
+it.effect(
+  "a script the page's parser hands back isn't run again once the agent's call is over",
+  () =>
+    Effect.gen(function* () {
+      const script = "await fetch('/order')";
+      /** The script's first run handed back, after `meanwhile`: whether it ran again. */
+      const ranAgain = (
+        meanwhile: (
+          r: BrowserRig,
+          handle: string,
+          call: Fiber.Fiber<unknown, unknown>,
+        ) => Effect.Effect<unknown, unknown>,
+      ) =>
+        Effect.gen(function* () {
+          const r = yield* browserRig;
+          const { tab } = yield* open(r, own);
+          const asked = yield* Deferred.make<void>();
+          const refused = yield* Deferred.make<void>();
+          const again = yield* Deferred.make<void>();
+          r.core.knobs.instead = ({ params }) => {
+            if (params.expression !== script) return undefined;
+            if (params.replMode)
+              return Deferred.succeed(again, undefined).pipe(
+                Effect.as({ result: { type: "undefined" } }),
+              );
+            return Deferred.succeed(asked, undefined).pipe(
+              Effect.andThen(Deferred.await(refused)),
+              Effect.as({
+                result: { type: "object" },
+                exceptionDetails: { scriptId: "7", exception: { className: "SyntaxError" } },
+              }),
+            );
+          };
+          const call = yield* Effect.forkChild(Effect.exit(run(r, own, tab, script)));
+          yield* through(Deferred.await(asked));
+          yield* meanwhile(r, yield* handleIn(r, tab), call);
+          yield* Deferred.succeed(refused, undefined);
+          return yield* through(
+            Deferred.await(again).pipe(
+              Effect.timeoutOption("5 seconds"),
+              Effect.map(Option.isSome),
+            ),
+          );
+        });
+      expect(yield* ranAgain(() => Effect.void)).toBe(true);
+      expect(yield* ranAgain((_r, _handle, call) => Fiber.interrupt(call))).toBe(false);
+      const takenOver = ranAgain((r, handle, call) =>
+        Effect.andThen(r.pages.control(handle, "take"), Fiber.await(call)),
+      );
+      expect(yield* takenOver).toBe(false);
+    }),
+);
+
+it.effect("closing a tab whose script never answers takes nothing back", () =>
+  Effect.gen(function* () {
+    const r = yield* browserRig;
+    const { tab } = yield* open(r, own);
+    let cancelled = false;
+    r.core.knobs.instead = ({ params }) =>
+      params.expression === SCRIPT
+        ? Effect.never.pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                cancelled = true;
+              }),
+            ),
+          )
+        : undefined;
+    expect(yield* through(codeOf(run(r, own, tab)))).toBe("WEB_SCRIPT_TIMED_OUT");
+    yield* through(r.calling(own, r.tools.close({ tab })));
+    yield* TestClock.adjust("1 second");
+    expect(cancelled).toBe(false);
+  }),
 );
