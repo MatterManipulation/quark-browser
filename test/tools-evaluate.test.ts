@@ -107,16 +107,23 @@ it.effect("a script that throws says what it threw", () =>
 );
 
 /** The page runs the agent's script until Browser's word to end it arrives,
- * as Chromium runs an endless loop: `started` once it runs, `ended` once ended. */
+ * as Chromium runs an endless loop: `started` once it runs, `ended` once ended.
+ * `cancelled`: Browser took its command back, which Matter waits on for good. */
 const busy = (r: BrowserRig) =>
   Effect.gen(function* () {
     const started = yield* Deferred.make<void>();
     const ended = yield* Deferred.make<void>();
+    let cancelled = false;
     r.core.knobs.instead = ({ method, params }) =>
       method === "Runtime.evaluate" && params.expression === SCRIPT
         ? Deferred.succeed(started, undefined).pipe(
             Effect.andThen(Deferred.await(ended)),
             Effect.as({ result: { type: "undefined" } }),
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                cancelled = true;
+              }),
+            ),
           )
         : method === "Runtime.terminateExecution"
           ? Deferred.succeed(ended, undefined).pipe(Effect.as({}))
@@ -126,7 +133,7 @@ const busy = (r: BrowserRig) =>
       Effect.timeoutOption("5 seconds"),
       Effect.map(Option.isSome),
     );
-    return { started: Deferred.await(started), endedInPage };
+    return { started: Deferred.await(started), endedInPage, cancelled: () => cancelled };
   });
 
 it.effect(
@@ -142,6 +149,7 @@ it.effect(
         "The script didn't finish in 15 seconds. What it already started on the page may still run.",
       );
       expect(yield* through(page.endedInPage)).toBe(true);
+      expect(page.cancelled()).toBe(false);
     }),
 );
 
@@ -155,6 +163,7 @@ it.effect("the person's Stop or their taking the tab over ends the script in the
     yield* through(stopping.started);
     yield* Fiber.interrupt(running);
     expect(yield* through(stopping.endedInPage)).toBe(true);
+    expect(stopping.cancelled()).toBe(false);
     // Takeover: the person's input in the page.
     const taken = yield* browserRig;
     const two = yield* open(taken, own);
@@ -164,6 +173,7 @@ it.effect("the person's Stop or their taking the tab over ends the script in the
     taken.core.personInput(yield* handleIn(taken, two.tab));
     expect(yield* Fiber.join(going)).toBe("WEB_PERSON_DRIVING");
     expect(yield* through(taking.endedInPage)).toBe(true);
+    expect(taking.cancelled()).toBe(false);
   }),
 );
 

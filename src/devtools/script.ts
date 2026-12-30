@@ -2,7 +2,9 @@
 // An agent's own script, run in the page's own world as T3 Code's
 // preview_evaluate runs one: what the page's JavaScript can do and no more.
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import type * as Scope from "effect/Scope";
 import { ScriptFailed, ScriptTimedOut } from "../failures.js";
 import type { Link } from "./link.js";
 
@@ -34,12 +36,16 @@ const THROWN_CHARS = 1_000;
  * parser refused: a parse error has a script id and no stack, and ran nothing.
  * Whoever stops waiting for it before it answers (its `ms`, the person's Stop
  * or takeover, a dialog it opened) sets off `end`, which must return at once.
+ * The command itself is never cancelled, but left to `scope`, its page's: it
+ * may never answer, and Matter takes nothing more from Browser while it waits
+ * for a cancelled command to end.
  */
 export const runScript = Effect.fn(function* (
   link: Link,
   script: string,
   ms: number,
   end: Effect.Effect<void>,
+  scope: Scope.Scope,
 ) {
   const params = { expression: script, returnByValue: true, awaitPromise: true };
   const run = link.send<Evaluated>("Runtime.evaluate", params).pipe(
@@ -53,6 +59,8 @@ export const runScript = Effect.fn(function* (
         ? link.send<Evaluated>("Runtime.evaluate", { ...params, replMode: true })
         : Effect.succeed(classic);
     }),
+    Effect.forkIn(scope),
+    Effect.flatMap(Fiber.join),
     Effect.onInterrupt(() => end),
   );
   const ran = yield* Effect.timeoutOption(run, ms);

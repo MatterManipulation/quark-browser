@@ -570,7 +570,13 @@ export const evaluate = (
   rows: Change["rows"] = [],
 ) =>
   agentChanges(inner, handle, actor, { what: "run a script", rows }, ({ link, surface, record }) =>
-    runScript(link, script, SCRIPT_MS, endScript(inner, surface, record.core?.document)).pipe(
+    runScript(
+      link,
+      script,
+      SCRIPT_MS,
+      endScript(inner, surface, record.core?.document),
+      surface.scope,
+    ).pipe(
       Effect.map((value): Evaluated => ({ value })),
       Effect.raceFirst(
         until(surface, ({ dialog }) => dialog !== undefined).pipe(
