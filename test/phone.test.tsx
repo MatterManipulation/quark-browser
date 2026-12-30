@@ -11,6 +11,7 @@ import type { TabView } from "../src/view.js";
 import { PhoneTab, standing } from "../ui/PhoneTab.js";
 import { Sidebar } from "../ui/Sidebar.js";
 import { views } from "../ui/views.js";
+import { DEFAULT_ID, WORK_ID } from "./identities.js";
 import { computer, tabOf } from "./place-rig.js";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
@@ -119,6 +120,21 @@ test("a phone's list leaves out a computer with no tab open", async () => {
   await draw([studio, computer("tower", [tabOf({ id: "tt", title: "Docs" })])], list(studio));
   expect(document.body.textContent).toContain("tower");
   expect(rows().map(([title]) => title)).toEqual(["Cart", "Docs"]);
+});
+
+test("a phone's list names the profiles only where tabs of more than one are listed", async () => {
+  const profiles = [
+    { id: DEFAULT_ID, name: "Default", default: true as const },
+    { id: WORK_ID, name: "Work" },
+  ];
+  const headings = () => [...document.querySelectorAll("h3")].map((each) => each.textContent);
+  const studio = (tabs: TabView[]) => computer("studio", tabs, 1, [], undefined, profiles);
+  const one = studio([tabOf()]);
+  await draw([one], list(one));
+  expect(headings()).toEqual([]);
+  const both = studio([tabOf(), tabOf({ id: "ww", profile: WORK_ID })]);
+  await draw([both], list(both));
+  expect(headings()).toEqual(["Default", "Work"]);
 });
 
 test("a tab's page on a phone says where it is open, opens its address in the phone's browser, and reloads it there", async () => {

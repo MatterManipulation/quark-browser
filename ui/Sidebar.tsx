@@ -320,8 +320,9 @@ function Tabs({
           data-hue={group.tone.kind === "named" ? group.tone.hue : undefined}
           aria-label={group.name}
         >
-          {/* With one profile there is nothing to tell apart: no heading. */}
-          {profiles.length > 1 && (
+          {/* With one profile there is nothing to tell apart: no heading. On a
+           * phone those with no tab here don't count. */}
+          {(phone ? groups : profiles).length > 1 && (
             <h3>
               <span className="browser-profile-dot" />
               {group.name}
