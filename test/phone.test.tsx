@@ -1,0 +1,189 @@
+// @vitest-environment jsdom
+// Browser on a phone, away from its computer: the list of tabs, and a tab's
+// page with what can be done from there, each acting on the tab at its computer.
+
+import { testClient, testFrame, testPeers } from "@matter/testing";
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, expect, test, vi } from "vitest";
+import { browserService } from "../src/service.js";
+import type { TabView } from "../src/view.js";
+import { PhoneTab, standing } from "../ui/PhoneTab.js";
+import { Sidebar } from "../ui/Sidebar.js";
+import { views } from "../ui/views.js";
+import { computer, tabOf } from "./place-rig.js";
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
+  true;
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+
+let root: Root | undefined;
+afterEach(() => {
+  act(() => root?.unmount());
+  document.body.replaceChildren();
+  root = undefined;
+});
+
+/** Draws `node` in a compact page's window of the first of `computers`, away from it. */
+async function draw(
+  [own, ...others]: [ReturnType<typeof computer>, ...ReturnType<typeof computer>[]],
+  node: ReactNode,
+) {
+  const frame = testFrame({ compact: true });
+  const peers = testPeers([{ ...own, here: false }, ...others], { views });
+  const at = { view: "browse" as const, params: {} };
+  root ??= createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(frame.wrap(peers.window(node, { at }).element)));
+  return frame;
+}
+const agent = { id: "claude", name: "Claude" };
+const agents: Partial<TabView> = {
+  driver: { kind: "agent", agent },
+  owner: { kind: "agent", agent },
+};
+const button = (name: string) =>
+  [...document.querySelectorAll("button")].find((each) =>
+    (each.getAttribute("aria-label") ?? each.textContent)?.startsWith(name),
+  );
+const press = (name: string) => act(async () => button(name)?.click());
+const rows = () =>
+  [...document.querySelectorAll("nav .browser-phone-words")].map((row) =>
+    [...row.children].map((line) => line.textContent),
+  );
+const none = () => {};
+
+const list = (
+  studio: ReturnType<typeof computer>,
+  over: Partial<React.ComponentProps<typeof Sidebar>> = {},
+) => (
+  <Sidebar
+    tabs={studio.view.tabs}
+    profiles={studio.view.profiles}
+    front={undefined}
+    onPick={none}
+    onClose={none}
+    onNew={none}
+    phone={{ client: testClient(), problem: undefined, onHistory: none, onNewIn: none }}
+    {...over}
+  />
+);
+const page = (studio: ReturnType<typeof computer>, client = testClient()) => (
+  <PhoneTab
+    view={studio.view}
+    tab={studio.view.tabs[0]}
+    client={client}
+    problem={undefined}
+    notes={undefined}
+    onOpen={none}
+    onShow={none}
+    onClose={none}
+    onHistory={none}
+  />
+);
+
+test("a phone's list says of each tab its title and address, who works in it, or that it asks something; New tab is the bar's", async () => {
+  const onNew = vi.fn();
+  const studio = computer("studio", [
+    tabOf(),
+    tabOf({ id: "bb", title: "Orders", ...agents }),
+    tabOf({ id: "cc", title: "Bank", dialog: { kind: "confirm", message: "Stay signed in?" } }),
+    // An agent answers what a page it drives asks.
+    tabOf({ id: "dd", title: "Form", ...agents, dialog: { kind: "alert", message: "Saved" } }),
+  ]);
+  const frame = await draw([studio], list(studio, { onNew }));
+  expect(rows()).toEqual([
+    ["Cart", "shop.test/cart"],
+    ["Orders", "Claude is working here"],
+    ["Bank", "The page asks you something"],
+    ["Form", "Claude is working here"],
+  ]);
+  const { dock, more } = frame.actions();
+  expect(dock?.label).toBe("New tab");
+  dock?.onSelect?.();
+  expect(onNew).toHaveBeenCalledOnce();
+  expect(more.flat().map(({ label }) => label)).toEqual(["Show history", "Browser settings"]);
+});
+
+test("a phone's list leaves out a computer with no tab open", async () => {
+  const studio = computer("studio", [tabOf()]);
+  await draw([studio, computer("tower", [])], list(studio));
+  expect(document.body.textContent).not.toContain("tower");
+  await draw([studio, computer("tower", [tabOf({ id: "tt", title: "Docs" })])], list(studio));
+  expect(document.body.textContent).toContain("tower");
+  expect(rows().map(([title]) => title)).toEqual(["Cart", "Docs"]);
+});
+
+test("a tab's page on a phone says where it is open, opens its address in the phone's browser, and reloads it there", async () => {
+  const openExternal = vi.fn(async () => {});
+  const studio = computer("studio", [tabOf()]);
+  studio.run.on(browserService.history, () => undefined);
+  await draw([studio], page(studio, testClient({ openExternal })));
+  expect(document.body.textContent).toContain("Open in Matter on studio.");
+  await press("Open in this phone's browser");
+  expect(openExternal).toHaveBeenCalledWith("https://shop.test/cart");
+  await press("Reload");
+  expect(studio.run.callsOf(browserService.history)).toEqual([
+    { id: "babcdef01", go: "reload", press: true },
+  ]);
+});
+
+test("an address only its own computer can open isn't offered to the phone's browser, and says why", async () => {
+  const studio = computer("studio", [tabOf({ url: "http://localhost:5173/" })]);
+  await draw([studio], page(studio));
+  expect(button("Open in this phone's browser")?.disabled).toBe(true);
+  expect(document.body.textContent).toContain("Only studio can open this address");
+});
+
+test("a tab's page on a phone shows its picture while its computer can take one, and nothing in its place otherwise", async () => {
+  const shown = computer("studio", [tabOf({ handle: "h1" })]);
+  shown.run.on(browserService.picture, () => ({ png: "aGk=" }));
+  await draw([shown], page(shown));
+  expect(document.querySelector("img[alt=Cart]")?.getAttribute("src")).toBe(
+    "data:image/png;base64,aGk=",
+  );
+  await act(async () => root?.unmount());
+  root = undefined;
+  // No page is there to picture: none is asked for.
+  const asleep = computer("studio", [tabOf({ state: { state: "asleep" } })]);
+  await draw([asleep], page(asleep));
+  expect(document.querySelector("img")).toBeNull();
+  expect(asleep.run.callsOf(browserService.picture)).toEqual([]);
+});
+
+test("a tab an agent drives can be taken over from a phone whether or not the agent acts right then", async () => {
+  const studio = computer("studio", [tabOf(agents)]);
+  studio.run.on(browserService.control, () => undefined);
+  await draw([studio], page(studio));
+  await press("Take over");
+  expect(studio.run.callsOf(browserService.control)).toEqual([{ id: "babcdef01", change: "take" }]);
+});
+
+test("a page's question is answered from the phone, in the site's name", async () => {
+  const studio = computer("studio", [
+    tabOf({ dialog: { kind: "prompt", message: "Your name?", defaultText: "Ada" } }),
+  ]);
+  studio.run.on(browserService.answerDialog, () => undefined);
+  await draw([studio], page(studio));
+  expect(document.querySelector("[role=dialog] h2")?.textContent).toBe("shop.test says");
+  await press("OK");
+  await press("Cancel");
+  expect(studio.run.callsOf(browserService.answerDialog)).toEqual([
+    { id: "babcdef01", accept: true, text: "Ada", press: true },
+    { id: "babcdef01", accept: false, press: true },
+  ]);
+});
+
+test("a phone says why a tab's page isn't there: on its way, failed, or its computer offline", () => {
+  const says = (over: Partial<TabView>) => standing(tabOf(over), "studio", undefined);
+  const failed = (error: string) => says({ loadFailed: { url: "https://shop.test/", error } });
+  expect(says({ state: { state: "loading" } })).toBe("Loads once Browser on studio shows it.");
+  expect(failed("net::ERR_CONNECTION_REFUSED")).toBe(
+    "This site can't be reached. shop.test refused to connect.",
+  );
+  expect(failed("net::ERR_INTERNET_DISCONNECTED")).toBe("studio is offline.");
+  expect(standing(tabOf(), "studio", "Work")).toBe("Open in Matter on studio, in Work.");
+});

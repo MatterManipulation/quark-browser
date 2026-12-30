@@ -1,0 +1,323 @@
+// A tab's page on a phone, where the live page can't be shown: where it is
+// open, its picture as its computer draws it now, and what can be done from
+// here. Who works in it, what it waits on and the person's notes are answered
+// here too; the bar at the foot is its address.
+import { type QuarkClient, useCall, useComputer, useRead, useSetting } from "@matter/sdk/window";
+import {
+  Button,
+  Icon,
+  type MenuGroups,
+  ModalBackdrop,
+  ModalPanel,
+  ProblemNotice,
+  TextField,
+  useWindowInSight,
+  WindowActions,
+  WindowDock,
+} from "@matter/ui";
+import { type ReactNode, useEffect, useState } from "react";
+import { siteName, siteOf, titleOf } from "../src/addresses.js";
+import { browserService, settings } from "../src/service.js";
+import type { BrowserView, TabView } from "../src/view.js";
+import { AddressBar } from "./AddressBar.js";
+import { AgentBar } from "./AgentBar.js";
+import { errorPage, waitsThere } from "./format.js";
+import { OverPageContext } from "./over.js";
+import { PageState } from "./Stage.js";
+import { type TabAct, useTabActs } from "./tab-acts.js";
+import "./phone.css";
+
+export function PhoneTab({
+  view,
+  tab,
+  client,
+  problem,
+  notes,
+  onOpen,
+  onShow,
+  onClose,
+  onHistory,
+}: {
+  view: BrowserView;
+  /** The tab picked; none once the last one closed. */
+  tab: TabView | undefined;
+  client: Pick<QuarkClient, "openExternal" | "openSettings">;
+  /** What failed of what the window itself asked for. */
+  problem: { message: string } | undefined;
+  /** The tab's notes, as the window hands them on. */
+  notes: ReactNode;
+  /** Opens a new tab: at what was typed, where there is no tab to go by. */
+  onOpen(to: { text: string } | { url: string }): void;
+  onShow(id: string): void;
+  onClose(id: string): void;
+  onHistory(): void;
+}) {
+  const where = useComputer()?.name ?? "its computer";
+  const [search] = useSetting(settings.search);
+  const going = useCall(browserService.go);
+  const typing = useCall(browserService.goTyped);
+  const moving = useCall(browserService.history);
+  const controlling = useCall(browserService.control);
+  const elsewhere = useCall(browserService.passkeyElsewhere);
+  const { acts, problem: acting } = useTabActs(client);
+  const [over, setOver] = useState<HTMLElement | null>(null);
+  const blank = tab?.url === "about:blank";
+  // A new tab is for an address: its page opens in the bar.
+  const inSight = useWindowInSight();
+  const recent = useRead(
+    browserService.pages,
+    tab && blank ? { profile: tab.profile, query: "" } : undefined,
+  );
+  const profile = view.profiles.find((each) => each.id === tab?.profile);
+  const failure = [going, typing, moving, controlling, elsewhere].find(
+    (call) => call.problem && call.problem.code !== "WEB_LOAD_FAILED",
+  )?.problem;
+  const go = (to: { text: string } | { url: string }) => {
+    if (!tab) return onOpen(to);
+    void ("text" in to
+      ? typing.run({ id: tab.id, text: to.text, press: true })
+      : going.run({ id: tab.id, url: to.url, press: true }));
+  };
+  const move = (way: "back" | "forward") =>
+    tab && void moving.run({ id: tab.id, go: way, press: true });
+  const more: MenuGroups = [
+    [
+      ...(tab?.back
+        ? [{ label: "Go back a page", icon: "arrowLeft" as const, onSelect: () => move("back") }]
+        : []),
+      ...(tab?.forward
+        ? [
+            {
+              label: "Go forward a page",
+              icon: "arrowRight" as const,
+              onSelect: () => move("forward"),
+            },
+          ]
+        : []),
+    ],
+    [
+      { label: "Show history", icon: "history", onSelect: onHistory },
+      {
+        label: "Browser settings",
+        icon: "settings",
+        onSelect: () => client.openSettings("browser"),
+      },
+    ],
+  ];
+  return (
+    <div className="browser-phone">
+      <WindowActions more={more} />
+      <div className="browser-phone-page">
+        <ProblemNotice className="browser-phone-said" problem={problem ?? failure ?? acting} />
+        {!tab ? (
+          <p className="browser-phone-said">No tabs open.</p>
+        ) : (
+          <>
+            {/* A press in the page takes it from an agent any time; here only this can. */}
+            <AgentBar
+              tab={tab.driver.kind === "agent" ? { ...tab, agentAt: "acting" } : tab}
+              onTakeOver={() => void controlling.run({ id: tab.id, change: "take" })}
+              onResume={() => void controlling.run({ id: tab.id, change: "resume" })}
+            />
+            {blank ? (
+              <PageState
+                tab={tab}
+                recent={recent.kind === "ready" ? recent.value.pages.slice(0, 8) : undefined}
+                onReload={() => {}}
+                onOpen={(url) => go({ url })}
+              />
+            ) : (
+              <>
+                <Waits
+                  tab={tab}
+                  on={where}
+                  onElsewhere={() => void elsewhere.run({ id: tab.id, press: true })}
+                />
+                <p className="browser-phone-said">
+                  {standing(tab, where, profile && !profile.default ? profile.name : undefined)}
+                </p>
+                <Picture key={tab.id} tab={tab} />
+                <Acts
+                  acts={[
+                    ...acts(tab),
+                    { label: "Close tab", icon: "close", onSelect: () => onClose(tab.id) },
+                  ]}
+                />
+                {notes}
+              </>
+            )}
+            <Asked key={tab.id} tab={tab} />
+          </>
+        )}
+      </div>
+      <div className="browser-over" ref={setOver} />
+      <WindowDock label="Address">
+        <OverPageContext.Provider value={over}>
+          <AddressBar
+            url={blank || !tab ? "" : (tab.loadFailed?.url ?? tab.url)}
+            engine={search}
+            key={tab?.id}
+            focusRequest={blank && inSight ? 1 : 0}
+            profile={(tab ? profile : view.profiles.find((each) => each.default))?.id}
+            fills
+            onGo={go}
+            onSwitch={onShow}
+          />
+        </OverPageContext.Provider>
+      </WindowDock>
+    </div>
+  );
+}
+
+/** Where the tab's page is, or why it isn't: a page loads only as a window on
+ * its computer draws it. */
+export function standing(tab: TabView, where: string, profile: string | undefined): string {
+  if (tab.loadFailed) {
+    const { title, detail, offline } = errorPage(tab.loadFailed);
+    if (offline) return `${where} is offline.`;
+    return detail ? `${title}. ${detail}` : `${title}.`;
+  }
+  if (tab.state.state === "failed")
+    return tab.state.problem.code === "PAGE_GONE"
+      ? "This page crashed."
+      : tab.state.problem.message;
+  if (tab.state.state === "loading") return `Loads once Browser on ${where} shows it.`;
+  return `Open in Matter on ${where}${profile ? `, in ${profile}` : ""}.`;
+}
+
+/** The page as its computer draws it now, taken again as the page moves on or
+ * an agent acts in it. Its computer draws only the tab in front there, and
+ * those an agent works in: of any other there is the last one taken here, or none. */
+function Picture({ tab }: { tab: TabView }) {
+  const inSight = useWindowInSight();
+  const drawn = inSight && !!tab.handle && !tab.loadFailed && tab.state.state === "ready";
+  const picture = useRead(browserService.picture, drawn ? { id: tab.id } : undefined);
+  const { again } = picture;
+  const now = `${tab.visit} ${tab.log.at(-1)?.at}`;
+  const [of, setOf] = useState(now);
+  useEffect(() => {
+    if (!drawn || of === now) return;
+    setOf(now);
+    again();
+  }, [drawn, of, now, again]);
+  const [last, setLast] = useState<{ png: string; visit: number }>();
+  const taken = picture.kind === "ready" ? picture.value.png : undefined;
+  if (taken && taken !== last?.png) setLast({ png: taken, visit: tab.visit });
+  // Another page's picture stays only while this one's is on its way.
+  if (!last || (last.visit !== tab.visit && picture.kind === "failed")) return null;
+  return (
+    <img
+      className="browser-phone-picture"
+      src={`data:image/png;base64,${last.png}`}
+      alt={titleOf(tab.title, tab.url)}
+    />
+  );
+}
+
+/** What the page waits on the person for, and can't be answered here. */
+function Waits({ tab, on, onElsewhere }: { tab: TabView; on: string; onElsewhere(): void }) {
+  const { dialog: _here, ...rest } = tab;
+  const waits = waitsThere(rest, { on, agents: tab.owner.kind === "agent" });
+  if (!waits) return null;
+  return (
+    <div className="browser-phone-waits" role="status">
+      <p>{waits}</p>
+      {!tab.permission && tab.passkey && (
+        <Button size="sm" onClick={onElsewhere}>
+          Use another way
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function Acts({ acts }: { acts: readonly TabAct[] }) {
+  // A press says it was done where nothing else would.
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const over = setTimeout(() => setCopied(false), COPIED_MS);
+    return () => clearTimeout(over);
+  }, [copied]);
+  return (
+    <ul className="browser-phone-acts">
+      {acts.map(({ label, icon, detail, disabled, onSelect }) => {
+        const why = typeof disabled === "string" ? disabled : undefined;
+        const copies = icon === "copy";
+        return (
+          <li key={label}>
+            <button
+              type="button"
+              className="browser-phone-row"
+              disabled={!!disabled}
+              onClick={() => {
+                onSelect();
+                if (copies) setCopied(true);
+              }}
+            >
+              <Icon name={copies && copied ? "check" : icon} className="browser-icon-20" />
+              <span className="browser-phone-words">
+                <span className="browser-phone-name">{copies && copied ? "Copied" : label}</span>
+                {(why ?? detail) && <span className="browser-phone-line">{why ?? detail}</span>}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+const COPIED_MS = 1500;
+
+/** A page's alert, confirm or prompt, answered from here: it is the page's at
+ * its computer, named by its site. On a tab an agent drives it is the agent's. */
+export function Asked({ tab }: { tab: TabView }) {
+  const answering = useCall(browserService.answerDialog);
+  const dialog = tab.driver.kind === "agent" ? undefined : tab.dialog;
+  const [typed, setTyped] = useState<string>();
+  if (!dialog) return null;
+  const site = siteOf(tab.url);
+  const says = `${site ? siteName(site) : "This page"} says`;
+  const leave = dialog.kind === "beforeunload";
+  const text = typed ?? dialog.defaultText ?? "";
+  const answer = (accept: boolean) =>
+    void answering.run({
+      id: tab.id,
+      accept,
+      ...(accept && dialog.kind === "prompt" ? { text } : {}),
+      press: true,
+    });
+  return (
+    <ModalBackdrop onClose={() => answer(false)}>
+      <ModalPanel
+        as="form"
+        width="narrow"
+        className="browser-phone-asked"
+        aria-label={says}
+        onSubmit={(event) => {
+          event.preventDefault();
+          answer(true);
+        }}
+      >
+        <h2>{says}</h2>
+        <p>{leave ? "Leave this page? Changes you made may not be saved." : dialog.message}</p>
+        {dialog.kind === "prompt" && (
+          <TextField
+            aria-label="Your answer"
+            value={text}
+            onChange={(event) => setTyped(event.target.value)}
+          />
+        )}
+        <ProblemNotice problem={answering.problem} />
+        <footer>
+          {dialog.kind !== "alert" && (
+            <Button onClick={() => answer(false)}>{leave ? "Stay" : "Cancel"}</Button>
+          )}
+          <Button type="submit" variant="primary" busy={answering.busy}>
+            {leave ? "Leave" : "OK"}
+          </Button>
+        </footer>
+      </ModalPanel>
+    </ModalBackdrop>
+  );
+}

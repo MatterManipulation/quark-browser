@@ -1,0 +1,357 @@
+/* Browser on a phone: its tabs as a list, and a tab's page (PhoneRow.tsx,
+   PhoneTab.tsx). Text, rows and targets take Matter's sizes. */
+
+/* —— The list —— */
+
+.browser-sidebar[data-phone] {
+  --matter-computer-inset: var(--matter-gutter);
+  gap: 0;
+  padding: 0;
+}
+.browser-sidebar[data-phone] .browser-sidebar-group :is(li, li:hover) {
+  display: block;
+  border-radius: 0;
+  background: none;
+}
+.browser-sidebar[data-phone] .browser-sidebar-group h3 {
+  margin: 0;
+  padding: 8px var(--matter-gutter) 4px;
+  color: var(--matter-text-secondary);
+  font-size: var(--matter-size-caption);
+}
+.browser-sidebar[data-phone] .browser-sidebar-empty,
+.browser-phone-said {
+  margin: 0;
+  padding: 8px var(--matter-gutter);
+  color: var(--matter-text-secondary);
+  font-size: var(--matter-size-small);
+}
+
+/* —— A row: a tab, or what can be done to one —— */
+
+.browser-phone-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: var(--matter-row);
+  padding: 8px var(--matter-gutter);
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--matter-text-secondary);
+  font: 500 var(--matter-size-body) / 1.3 var(--matter-font);
+  text-align: start;
+}
+.browser-phone-row:has(.browser-phone-line) {
+  min-height: var(--matter-row-tall);
+}
+.browser-phone-row:active {
+  background: var(--matter-press);
+}
+.browser-phone-row:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--matter-accent);
+}
+.browser-phone-row > :is(.browser-icon, .browser-favicon) {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.browser-phone-row > .browser-agent-mark {
+  flex: none;
+  color: var(--matter-accent);
+}
+.browser-phone-words {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.browser-phone-name,
+.browser-phone-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-phone-name {
+  color: var(--matter-text-strong);
+}
+.browser-phone-line {
+  font-size: var(--matter-size-small);
+  font-weight: 400;
+}
+.browser-phone-line[data-needs] {
+  color: var(--matter-warn);
+}
+.browser-phone-row:disabled,
+.browser-phone-row:disabled .browser-phone-name {
+  color: var(--matter-text-faint);
+}
+
+/* —— A tab's page —— */
+
+.browser-phone {
+  position: relative;
+  height: 100%;
+  color: var(--matter-text);
+  font-family: var(--matter-font);
+}
+.browser-phone-page {
+  height: 100%;
+  overflow-y: auto;
+}
+.browser-phone-picture {
+  display: block;
+  width: 100%;
+  max-height: 40vh;
+  margin-block: 4px 8px;
+  object-fit: cover;
+  object-position: top;
+}
+.browser-phone-acts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.browser-phone-waits {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px var(--matter-gutter);
+  font-size: var(--matter-size-small);
+}
+.browser-phone-waits > p {
+  flex: 1;
+  margin: 0;
+}
+.browser-phone-asked > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--matter-text);
+  font-size: var(--matter-size-body);
+}
+
+/* Who works in it: the name, what it did last under it, and the one act. */
+.browser-phone .browser-agentbar {
+  border: 0;
+  font-size: var(--matter-size-small);
+}
+.browser-phone .browser-agentbar-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 0 14px;
+  height: auto;
+  padding: 10px var(--matter-gutter);
+}
+.browser-phone .browser-agentbar-row > :is(svg, .browser-agentbar-action) {
+  grid-row: 1 / span 2;
+}
+.browser-phone .browser-agentbar-row > svg {
+  width: 20px;
+  height: 20px;
+}
+.browser-phone .browser-agentbar-who {
+  max-width: none;
+  font: 500 var(--matter-size-body) / 1.3 var(--matter-font);
+}
+.browser-phone .browser-agentbar-last {
+  grid-column: 2;
+  justify-self: start;
+  max-width: 100%;
+  padding: 0;
+}
+.browser-phone .browser-agentbar-space,
+.browser-phone .browser-agentbar-last::before {
+  display: none;
+}
+.browser-phone .browser-agentbar-action {
+  grid-column: 3;
+  height: var(--matter-target);
+  padding-inline: 16px;
+  font-size: var(--matter-size-small);
+  font-weight: 500;
+}
+.browser-phone .browser-agentbar-action > .browser-icon {
+  display: none;
+}
+.browser-phone .browser-agentbar-log {
+  max-height: none;
+  padding: 0 var(--matter-gutter) 10px calc(var(--matter-gutter) + 34px);
+}
+
+/* The person's notes, under the rest of the page. */
+.browser-phone .browser-tray {
+  position: static;
+  width: auto;
+  max-height: none;
+  margin-top: 8px;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  animation: none;
+}
+.browser-phone .browser-tray-head {
+  padding: 8px var(--matter-gutter) 4px;
+  color: var(--matter-text-secondary);
+  font-size: var(--matter-size-caption);
+  font-weight: 500;
+}
+.browser-phone .browser-tray-count {
+  color: inherit;
+}
+.browser-phone .browser-tray-list {
+  padding: 0 calc(var(--matter-gutter) - 4px) 0 var(--matter-gutter);
+}
+.browser-phone .browser-tray-list li {
+  align-items: center;
+  gap: 14px;
+  min-height: var(--matter-row);
+  padding: 0;
+}
+.browser-phone .browser-tray-n {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  font-size: 11px;
+}
+.browser-phone :is(.browser-tray-comment, .browser-tray-edit) {
+  min-height: var(--matter-target);
+  font-size: var(--matter-size-body);
+}
+.browser-phone .browser-tray-comment {
+  padding-inline: 0;
+}
+.browser-phone .browser-tray-source {
+  padding-inline: 0;
+  font-size: var(--matter-size-code);
+}
+.browser-phone .browser-tray-unpictured {
+  font-size: var(--matter-size-caption);
+}
+.browser-phone .browser-tray-foot {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 8px var(--matter-gutter) 16px;
+  border: 0;
+}
+
+/* A new tab: the pages visited lately. */
+.browser-phone .browser-start {
+  position: static;
+}
+.browser-phone .browser-start-inner {
+  max-width: none;
+  padding: 0;
+}
+.browser-phone .browser-start-recent h2 {
+  margin: 0;
+  padding: 8px var(--matter-gutter) 4px;
+  color: var(--matter-text-secondary);
+  font-size: var(--matter-size-caption);
+  letter-spacing: 0;
+}
+.browser-phone .browser-start-recent button {
+  gap: 14px;
+  height: var(--matter-row);
+  padding: 0 var(--matter-gutter);
+  border-radius: 0;
+  font-size: var(--matter-size-body);
+}
+.browser-phone .browser-start-site {
+  font-size: var(--matter-size-small);
+}
+
+/* —— The bar: the address, and over the page what it suggests —— */
+
+.browser-address[data-fills],
+.browser-address[data-fills].editing {
+  align-self: stretch;
+  height: auto;
+  margin: 0;
+  padding: 0 14px;
+  background: none;
+  box-shadow: none;
+}
+.browser-address[data-fills] :is(.browser-address-input, .browser-address-shown) {
+  font-size: var(--matter-size-body);
+}
+.browser-phone .browser-suggestions {
+  inset: 0;
+  overflow-y: auto;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  pointer-events: auto;
+}
+.browser-phone:has(.browser-suggestions) > .browser-phone-page {
+  visibility: hidden;
+}
+.browser-phone :is(.browser-suggestion, .browser-start-recent button) > .browser-icon {
+  width: 20px;
+  height: 20px;
+}
+.browser-phone .browser-suggestion {
+  gap: 14px;
+  height: var(--matter-row);
+  padding: 0 var(--matter-gutter);
+  border-radius: 0;
+  font-size: var(--matter-size-body);
+}
+.browser-phone .browser-suggestion-aside {
+  font-size: var(--matter-size-small);
+}
+
+/* —— History: two lines a page, its search in the bar —— */
+
+.browser-history[data-phone] .browser-history-head {
+  padding: 0 var(--matter-gutter) 8px;
+  border: 0;
+}
+.browser-history[data-phone] .browser-history-head:empty {
+  display: none;
+}
+.browser-history[data-phone] .browser-history-list {
+  padding: 0;
+}
+.browser-history[data-phone] .browser-history-list h2 {
+  margin: 0;
+  padding: 8px var(--matter-gutter) 4px;
+  color: var(--matter-text-secondary);
+  font-size: var(--matter-size-caption);
+}
+.browser-history[data-phone] .browser-history-list :is(li, li:hover) {
+  border-radius: 0;
+  background: none;
+}
+.browser-history[data-phone] .browser-history-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  align-content: center;
+  height: auto;
+  min-height: var(--matter-row-tall);
+  padding: 8px 0 8px var(--matter-gutter);
+  font: 500 var(--matter-size-body) / 1.3 var(--matter-font);
+}
+.browser-history[data-phone] .browser-history-page time {
+  grid-area: 1 / 2;
+  width: auto;
+  font-size: var(--matter-size-caption);
+  font-weight: 400;
+}
+.browser-history[data-phone] .browser-history-title {
+  grid-area: 1 / 1;
+  color: var(--matter-text-strong);
+}
+.browser-history[data-phone] .browser-history-host {
+  grid-area: 2 / 1;
+  color: var(--matter-text-secondary);
+  font-size: var(--matter-size-small);
+  font-weight: 400;
+}
+.browser-history[data-phone] .browser-history-list li .browser-history-remove {
+  width: var(--matter-target);
+  height: var(--matter-target);
+}

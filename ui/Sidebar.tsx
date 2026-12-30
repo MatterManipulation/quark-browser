@@ -3,10 +3,26 @@
 // go across the top. With Browser on more than one computer, each computer's
 // tabs are a block under its name, as last read and quiet while it is away:
 // they open, and take no act.
-import type { Everywhere } from "@matter/sdk/window";
-import { OnEach, useCall, useEverywhere, useNavigate, useUnreached } from "@matter/sdk/window";
-import { Button, ProblemNotice, SearchField, Tooltip, useSidebar } from "@matter/ui";
-import { useState } from "react";
+import type { Everywhere, QuarkClient } from "@matter/sdk/window";
+import {
+  OnEach,
+  useCall,
+  useComputer,
+  useEverywhere,
+  useNavigate,
+  useUnreached,
+} from "@matter/sdk/window";
+import {
+  Button,
+  type MenuGroups,
+  ProblemNotice,
+  SearchField,
+  Tooltip,
+  useSidebar,
+  WindowActions,
+  WindowDock,
+} from "@matter/ui";
+import { type ReactNode, useState } from "react";
 import { tabSite, titleOf } from "../src/addresses.js";
 import { byProfile, type Profile, sentence } from "../src/model.js";
 import { browserService } from "../src/service.js";
@@ -14,6 +30,7 @@ import type { BrowserView, TabView } from "../src/view.js";
 import { profileTone } from "./format.js";
 import { AgentMark, Favicon, Icon } from "./icons.js";
 import { NewTab } from "./NewTab.js";
+import { PhoneRow } from "./PhoneRow.js";
 import { RecordingMark } from "./Recording.js";
 import { TabActions } from "./TabActions.js";
 import type { views } from "./views.js";
@@ -43,6 +60,15 @@ export function groupsOf(
   }));
 }
 
+/** What the list is on a phone beside its tabs: its "…", and what opens an address there. */
+interface OnPhone {
+  client: Pick<QuarkClient, "openExternal" | "openSettings">;
+  /** Why a tab didn't open or close. */
+  problem: { message: string } | undefined;
+  onHistory(): void;
+  onNewIn(profile: string): void;
+}
+
 export function Sidebar({
   tabs,
   profiles,
@@ -50,6 +76,7 @@ export function Sidebar({
   onPick,
   onClose,
   onNew,
+  phone,
 }: {
   tabs: readonly TabView[];
   profiles: readonly Profile[];
@@ -57,6 +84,7 @@ export function Sidebar({
   onPick(id: string): void;
   onClose(id: string): void;
   onNew(): void;
+  phone?: OnPhone;
 }) {
   const [query, setQuery] = useState("");
   // A pick puts a drawer lying over the page away, the focus going on to it.
@@ -75,28 +103,42 @@ export function Sidebar({
       front={front}
       query={query}
       away={away}
+      phone={phone}
       onPick={onPick}
       onClose={onClose}
     />
   );
+  // Escape empties it first, as the kit's search does.
+  const search = (
+    <SearchField
+      variant="quiet"
+      className="browser-sidebar-search"
+      label="Search tabs"
+      value={query}
+      onValue={setQuery}
+    />
+  );
+  // On a phone a computer with no tab open isn't listed.
+  const listed = phone ? everywhere.filter(hasTabs) : everywhere;
   return (
-    <nav className="browser-sidebar" aria-label="Tabs by profile">
-      <div className="browser-sidebar-head">
-        {/* Escape empties it first, as the kit's search does. */}
-        <SearchField
-          variant="quiet"
-          className="browser-sidebar-search"
-          label="Search tabs"
-          value={query}
-          onValue={setQuery}
-        />
-        <NewTab onNew={create} />
-      </div>
-      {everywhere.every((computer) => computer.own) ? (
+    <nav
+      className="browser-sidebar"
+      aria-label="Tabs by profile"
+      data-phone={phone ? "" : undefined}
+    >
+      {phone ? (
+        <PhoneBar phone={phone} profiles={profiles} onNew={create} search={search} />
+      ) : (
+        <div className="browser-sidebar-head">
+          {search}
+          <NewTab onNew={create} />
+        </div>
+      )}
+      {listed.every((computer) => computer.own) ? (
         own(false)
       ) : (
         <OnEach
-          of={everywhere.map(started)}
+          of={listed.map(started)}
           beside={(computer) =>
             !isAway(computer) && <NewTabOn name={computer.name} {...(computer.own && { create })} />
           }
@@ -109,12 +151,72 @@ export function Sidebar({
                 view={computer.value as BrowserView}
                 query={query}
                 away={isAway(computer)}
+                phone={phone}
               />
             )
           }
         </OnEach>
       )}
     </nav>
+  );
+}
+
+const hasTabs = ({ read }: Everywhere<BrowserView>) =>
+  read.state !== "ready" || !read.value.ready || read.value.tabs.length > 0;
+
+/** The list's bar and its "…" on a phone: the search, New tab, and what is now and then. */
+function PhoneBar({
+  phone,
+  profiles,
+  onNew,
+  search,
+}: {
+  phone: OnPhone;
+  profiles: readonly Profile[];
+  onNew(): void;
+  search: ReactNode;
+}) {
+  const computer = useComputer();
+  const { picked } = useSidebar();
+  const named = profiles.filter((profile) => !profile.default);
+  const more: MenuGroups = [
+    named.map(({ id, name }) => ({
+      label: `New tab in ${name}`,
+      icon: "add" as const,
+      onSelect: () => {
+        phone.onNewIn(id);
+        picked();
+      },
+    })),
+    [
+      {
+        label: "Show history",
+        icon: "history",
+        onSelect: phone.onHistory,
+      },
+      {
+        label: "Browser settings",
+        icon: "settings",
+        onSelect: () => phone.client.openSettings("browser"),
+      },
+    ],
+  ];
+  return (
+    <>
+      <WindowActions more={more} />
+      <ProblemNotice className="browser-phone-said" problem={phone.problem} />
+      <WindowDock
+        label="Tabs"
+        lead={{
+          label: "New tab",
+          icon: "add",
+          disabled: computer?.reached === false && `${computer.name} can't be reached now`,
+          onSelect: onNew,
+        }}
+      >
+        {search}
+      </WindowDock>
+    </>
   );
 }
 
@@ -151,7 +253,17 @@ function NewTabOn({ name, create }: { name: string; create?: () => void }) {
 
 /** Another computer's tabs: a press opens one there, through the kit, and
  * its close acts there. */
-function TabsThere({ view, query, away }: { view: BrowserView; query: string; away: boolean }) {
+function TabsThere({
+  view,
+  query,
+  away,
+  phone,
+}: {
+  view: BrowserView;
+  query: string;
+  away: boolean;
+  phone: OnPhone | undefined;
+}) {
   const navigate = useNavigate<typeof views>();
   const closing = useCall(browserService.close);
   return (
@@ -163,6 +275,7 @@ function TabsThere({ view, query, away }: { view: BrowserView; query: string; aw
         front={undefined}
         query={query}
         away={away}
+        phone={phone}
         onPick={(id) => navigate("browse", { tab: id })}
         onClose={(id) => void closing.run({ id })}
       />
@@ -177,6 +290,7 @@ function Tabs({
   front,
   query,
   away,
+  phone,
   onPick,
   onClose,
 }: {
@@ -187,6 +301,7 @@ function Tabs({
   /** Its computer isn't reached: these are its last read, quiet, and only
    * open, and a search doesn't look among them. */
   away: boolean;
+  phone: OnPhone | undefined;
   onPick(id: string): void;
   onClose(id: string): void;
 }) {
@@ -214,6 +329,21 @@ function Tabs({
           )}
           <ul>
             {group.tabs.map((tab) => {
+              if (phone)
+                return (
+                  <PhoneRow
+                    key={tab.id}
+                    tab={tab}
+                    front={tab.id === front}
+                    away={away}
+                    client={phone.client}
+                    onPick={() => {
+                      onPick(tab.id);
+                      picked();
+                    }}
+                    onClose={() => onClose(tab.id)}
+                  />
+                );
               const title = titleOf(tab.title, tab.url);
               // A title that is the address already says its site.
               const site = title.startsWith(tabSite(tab.url)) ? "" : tabSite(tab.url);

@@ -2,12 +2,13 @@
 // they type, with their open tabs and the pages they visited suggested as
 // they go. Enter opens the highlighted one, Escape puts the address back.
 import { useRead } from "@matter/sdk/window";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { isLocalHost, shownAddress } from "../src/addresses.js";
 import { SEARCH_ENGINES, type SearchEngine } from "../src/model.js";
 import { browserService, type Suggestion } from "../src/service.js";
 import { Icon, type IconName } from "./icons.js";
-import { Hung } from "./over.js";
+import { Hung, OverPageContext } from "./over.js";
 
 const ICONS: Record<Suggestion["kind"], IconName> = {
   go: "globe",
@@ -25,6 +26,7 @@ export function AddressBar({
   onSwitch,
   chip,
   fixed = false,
+  fills = false,
 }: {
   /** The page's address; empty on a new tab. */
   url: string;
@@ -40,7 +42,10 @@ export function AddressBar({
   chip?: React.ReactNode;
   /** An address to read and copy, not to go by: nothing typed goes anywhere. */
   fixed?: boolean;
+  /** At a phone's foot: the suggestions fill the page over it. */
+  fills?: boolean;
 }) {
+  const over = useContext(OverPageContext);
   const [text, setText] = useState<string | undefined>();
   // What was typed, which suggestions are for; none once they're put away.
   const [typed, setTyped] = useState<string | undefined>();
@@ -115,15 +120,42 @@ export function AddressBar({
     }
   })();
   const open = editing && items.length > 0;
+  const suggestions = open && (
+    <div id={list} role="listbox" aria-label="Suggestions" className="browser-suggestions">
+      {items.map((item, index) => (
+        <div
+          key={`${item.kind}-${item.kind === "tab" ? item.id : item.url}`}
+          id={`${list}-${index}`}
+          role="option"
+          aria-selected={index === chosen}
+          tabIndex={-1}
+          className={`browser-suggestion${index === chosen ? " chosen" : ""}`}
+          onMouseMove={() => setChosen(index)}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            pick(item);
+          }}
+        >
+          <Icon name={ICONS[item.kind]} size={15} />
+          <SuggestionText item={item} engine={engine} />
+        </div>
+      ))}
+    </div>
+  );
 
   return (
-    <div className={`browser-address${editing ? " editing" : ""}`} ref={bar}>
+    <div
+      className={`browser-address${editing ? " editing" : ""}`}
+      data-fills={fills ? "" : undefined}
+      ref={bar}
+    >
       {chip}
       <div className="browser-address-field">
         <input
           ref={input}
           readOnly={fixed}
           className="browser-address-input"
+          enterKeyHint="go"
           aria-label="Address and search"
           placeholder={`Search ${SEARCH_ENGINES[engine].title} or type an address`}
           spellCheck={false}
@@ -175,30 +207,9 @@ export function AddressBar({
           </div>
         )}
       </div>
-      {open && (
-        <Hung anchor={toolbar}>
-          <div id={list} role="listbox" aria-label="Suggestions" className="browser-suggestions">
-            {items.map((item, index) => (
-              <div
-                key={`${item.kind}-${item.kind === "tab" ? item.id : item.url}`}
-                id={`${list}-${index}`}
-                role="option"
-                aria-selected={index === chosen}
-                tabIndex={-1}
-                className={`browser-suggestion${index === chosen ? " chosen" : ""}`}
-                onMouseMove={() => setChosen(index)}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  pick(item);
-                }}
-              >
-                <Icon name={ICONS[item.kind]} size={15} />
-                <SuggestionText item={item} engine={engine} />
-              </div>
-            ))}
-          </div>
-        </Hung>
-      )}
+      {fills
+        ? over && suggestions && createPortal(suggestions, over)
+        : suggestions && <Hung anchor={toolbar}>{suggestions}</Hung>}
     </div>
   );
 }

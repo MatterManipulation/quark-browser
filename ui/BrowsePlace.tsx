@@ -39,11 +39,13 @@ import { AnnotateLayer, NotesTray } from "./Annotate.js";
 import { Downloads } from "./Downloads.js";
 import { pictureName, profileTone, windowName, workingName, zoomStep } from "./format.js";
 import { Icon } from "./icons.js";
+import { useOnPhone } from "./Layout.js";
 import { useAwayPlace } from "./LocalView.js";
 import { moreGroups } from "./more-menu.js";
 import { Hung, OverPageContext } from "./over.js";
 import { PageActions, pageMenuGroups } from "./PageMenu.js";
 import { NARROW_TOOLBAR, PageTools, useNarrow } from "./PageTools.js";
+import { PhoneTab } from "./PhoneTab.js";
 import { recordingEndedWords } from "./Recording.js";
 import { Sidebar } from "./Sidebar.js";
 import { CustomSize, SizeChip, sizeGroups } from "./Sizes.js";
@@ -70,6 +72,8 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   const open = useOpen<typeof views>();
   // Away from Browser's computer its pages show only there: the tab is a card.
   const atComputer = useHere();
+  // There the tab is a page of its own, over the list (`Layout`).
+  const phone = useOnPhone();
   const view = useLive(browserService.view);
   const [search] = useSetting(settings.search);
   const markNoteCall = useCall(browserService.markNote);
@@ -143,16 +147,19 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   );
   const profiles = view?.profiles ?? [];
   const front: TabView | undefined = tabs.find((tab) => tab.id === params.tab) ?? tabs[0];
-  const awayPlace = useAwayPlace(front);
+  const awayPlace = useAwayPlace(phone ? undefined : front);
   // The page drawn is the person's own view: what the tab's page does there is no word of it.
   const { view: shownView } = awayPlace;
   const viewed = shownView !== undefined;
-  // A view's own title is nobody's to say: its address names it.
+  // A view's own title is nobody's to say: its address names it. On a phone it
+  // is the page's title alone: the page under it says the rest.
   useWindowName(
-    workingName(
-      front ? (viewed ? titleOf("", awayPlace.address) : windowName(front)) : "Browser",
-      tabs,
-    ),
+    phone
+      ? front && titleOf(front.title, front.url)
+      : workingName(
+          front ? (viewed ? titleOf("", awayPlace.address) : windowName(front)) : "Browser",
+          tabs,
+        ),
   );
 
   const place = { id: useWindowId() };
@@ -235,24 +242,24 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
     if (gone) navigate("browse", gone);
   }, [tabs, params.tab, navigate]);
 
-  const openTab = async (input: { profile?: string; url?: string } = {}) => {
+  const openTab = async (input: { profile?: string; url?: string; text?: string } = {}) => {
     setProblem(undefined);
     try {
       const opened = await openCall.run(input);
       if (!opened.ok) return;
       const { id } = opened.value;
       navigate("browse", { tab: id });
-      if (!input.url) setFocusRequest((count) => count + 1);
+      if (!input.url && !input.text) setFocusRequest((count) => count + 1);
     } catch (error) {
       failed(error);
     }
   };
 
   // Opened with no tab at all: a new one to start with, as a browser opens,
-  // unless the place asks for one itself.
+  // unless the place asks for one itself, or its list shows first (a phone).
   const tabsRead = view?.ready;
   const startWithTab = useEffectEvent(() => {
-    if (tabs.length === 0 && !params.new) void openTab();
+    if (tabs.length === 0 && !params.new && !phone) void openTab();
   });
   useEffect(() => {
     if (!tabsRead || started.current) return;
@@ -261,12 +268,12 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   }, [tabsRead]);
   useNewTabAsked(params.new, !!tabsRead, () => void openTab());
 
-  // A restored tab makes its page as it comes into view.
+  // A restored tab makes its page as it comes into view, which on a phone it can't.
   const frontId = front?.id;
   const asleep = front?.state.state === "asleep" && front.url !== "about:blank";
   useEffect(() => {
-    if (frontId && asleep && !viewed) void wakeCall.run({ id: frontId }).catch(failed);
-  }, [frontId, asleep, viewed, wakeCall.run, failed]);
+    if (frontId && asleep && !viewed && !phone) void wakeCall.run({ id: frontId }).catch(failed);
+  }, [frontId, asleep, viewed, phone, wakeCall.run, failed]);
 
   // Leaving a tab ends what was being done over it.
   useEffect(() => {
@@ -429,6 +436,82 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
     />
   );
   const loading = !viewed && front?.state.state === "loading";
+  const asked = [
+    markNoteCall.problem,
+    addNoteCall.problem,
+    answerDialogCall.problem,
+    arrangeCall.problem,
+    cancelDownloadCall.problem,
+    closeCall.problem,
+    controlCall.problem,
+    presentCall.problem,
+    editCall.problem,
+    editNoteCall.problem,
+    exitFullscreenCall.problem,
+    findCall.problem,
+    goCall.problem,
+    goTypedCall.problem,
+    stopFindCall.problem,
+    handoffCall.problem,
+    historyCall.problem,
+    openCall.problem,
+    passkeyElsewhereCall.problem,
+    removeDownloadCall.problem,
+    removeNoteCall.problem,
+    reopenTabCall.problem,
+    saveDownloadCall.problem,
+    savePictureCall.problem,
+    pictureInPictureCall.problem,
+    inspectCall.problem,
+    recordCall.problem,
+    stopRecordingCall.problem,
+    resizeCall.problem,
+    sentCall.problem,
+    themeCall.problem,
+    wakeCall.problem,
+    zoomCall.problem,
+  ].find((failure) => failure && failure.code !== "WEB_LOAD_FAILED");
+  const notes = front && (
+    <NotesTray
+      key={front.id}
+      tab={front}
+      conversations={noteDestinations(front, view.agents)}
+      onEdit={(note, comment) => call(editNoteCall.run({ id: front.id, note, comment }))}
+      onRemove={(note) => call(removeNoteCall.run({ id: front.id, note }))}
+      onSend={async (to) => {
+        const tabId = front.id;
+        const handed = await handoffCall.run({ id: tabId });
+        if (!handed.ok) return;
+        const handoff = handed.value;
+        await client.handToDraft({
+          to,
+          items: handoff.items,
+          images: handoff.images.map((image) => ({
+            name: image.name,
+            bytes: bytesOf(image.png),
+          })),
+        });
+        if (!(await sentCall.run({ id: tabId, notes: handoff.notes })).ok) return;
+        setAnnotating(false);
+      }}
+    />
+  );
+  const showHistory = () => navigate("history", frontProfile ? { profile: frontProfile } : {});
+
+  if (phone)
+    return (
+      <PhoneTab
+        view={view}
+        tab={front}
+        client={client}
+        problem={asked ?? problem}
+        notes={notes}
+        onOpen={(to) => void openTab(to)}
+        onShow={show}
+        onClose={(id) => void close(id)}
+        onHistory={showHistory}
+      />
+    );
 
   return (
     <SidebarLayout sidebar={sidebar} width={230}>
@@ -437,7 +520,7 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
           {
             label: "Show history",
             icon: "history",
-            onSelect: () => navigate("history", frontProfile ? { profile: frontProfile } : {}),
+            onSelect: showHistory,
           },
         ]}
       />
@@ -598,43 +681,7 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
           />
         )}
         <AgentsElsewhere tabs={tabs} front={front?.id} onShow={show} />
-        <ProblemNotice
-          problem={[
-            markNoteCall.problem,
-            addNoteCall.problem,
-            answerDialogCall.problem,
-            arrangeCall.problem,
-            cancelDownloadCall.problem,
-            closeCall.problem,
-            controlCall.problem,
-            presentCall.problem,
-            editCall.problem,
-            editNoteCall.problem,
-            exitFullscreenCall.problem,
-            findCall.problem,
-            goCall.problem,
-            goTypedCall.problem,
-            stopFindCall.problem,
-            handoffCall.problem,
-            historyCall.problem,
-            openCall.problem,
-            passkeyElsewhereCall.problem,
-            removeDownloadCall.problem,
-            removeNoteCall.problem,
-            reopenTabCall.problem,
-            saveDownloadCall.problem,
-            savePictureCall.problem,
-            pictureInPictureCall.problem,
-            inspectCall.problem,
-            recordCall.problem,
-            stopRecordingCall.problem,
-            resizeCall.problem,
-            sentCall.problem,
-            themeCall.problem,
-            wakeCall.problem,
-            zoomCall.problem,
-          ].find((failure) => failure && failure.code !== "WEB_LOAD_FAILED")}
-        />
+        <ProblemNotice problem={asked} />
         {problem && <ProblemNotice className="browser-problem" problem={problem} />}
         {front?.recordingEnded && (
           <ProblemNotice
@@ -740,29 +787,7 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
                   }
                 />
               )}
-              <NotesTray
-                key={front.id}
-                tab={front}
-                conversations={noteDestinations(front, view.agents)}
-                onEdit={(note, comment) => call(editNoteCall.run({ id: front.id, note, comment }))}
-                onRemove={(note) => call(removeNoteCall.run({ id: front.id, note }))}
-                onSend={async (to) => {
-                  const tabId = front.id;
-                  const handed = await handoffCall.run({ id: tabId });
-                  if (!handed.ok) return;
-                  const handoff = handed.value;
-                  await client.handToDraft({
-                    to,
-                    items: handoff.items,
-                    images: handoff.images.map((image) => ({
-                      name: image.name,
-                      bytes: bytesOf(image.png),
-                    })),
-                  });
-                  if (!(await sentCall.run({ id: tabId, notes: handoff.notes })).ok) return;
-                  setAnnotating(false);
-                }}
-              />
+              {notes}
             </>
           )}
         </Stage>
