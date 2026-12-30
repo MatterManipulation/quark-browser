@@ -116,7 +116,9 @@ const outcome = (
     if (record.blocked !== undefined && record.core?.document === before)
       return yield* stopped(inner, surface, record.blocked);
     // Its title is read before its load ends: the answer is the new page's.
-    yield* until(surface, (each) => !coming(each.facts)).pipe(Effect.timeoutOption(LOAD_MS));
+    yield* until(surface, (each) => !coming(each.facts) || !!each.dialog).pipe(
+      Effect.timeoutOption(LOAD_MS),
+    );
     const [loaded, mirror] = yield* Effect.all([now, Ref.get(surface.mirror)]);
     if (loaded.blocked !== undefined) return yield* stopped(inner, surface, loaded.blocked);
     return reached(loaded, mirror);

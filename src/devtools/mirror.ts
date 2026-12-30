@@ -51,8 +51,12 @@ export const since = <T extends { seq: number }>(log: Log<T>, seq: number): read
 export interface Mirror {
   readonly console: Log<WebConsoleEntry>;
   readonly network: Log<WebNetworkEntry>;
-  /** Requests going out, until their response: what the network log says of them. */
-  readonly requests: ReadonlyMap<string, { method: string; url: string; type: string }>;
+  /** Requests going out since `at`, until all of their answer is in (`answered`:
+   * it has begun), and web sockets while open: what the network log says of them. */
+  readonly requests: ReadonlyMap<
+    string,
+    { method: string; url: string; type: string; at: number; answered?: true }
+  >;
   /** The server's status for each document the page loaded lately, by its address. */
   readonly statuses: ReadonlyMap<string, number>;
   /** The page's own dialog, while it waits for an answer. */
@@ -126,9 +130,15 @@ export function withoutQuery(url: string): string {
   }
 }
 
-/** Whether the page waits for data it asked a server for. */
-export const fetching = ({ requests }: Mirror) =>
-  [...requests.values()].some(({ type }) => type === "XHR" || type === "Fetch");
+/** What a page asks for that its content doesn't need, as DevTools types it. */
+const NEEDLESS = /^(Image|Media|TextTrack|Font|Ping|Prefetch|CSPViolationReport|Manifest)$/;
+
+/** Whether all the page still waits for is what its content doesn't need, and
+ * some of that since `since` or before. */
+export const needsNothing = ({ requests }: Mirror, since: number) => {
+  const left = [...requests.values()];
+  return left.every(({ type }) => NEEDLESS.test(type)) && left.some(({ at }) => at <= since);
+};
 
 type Params = Readonly<Record<string, unknown>>;
 const DIALOG_KINDS = ["alert", "confirm", "prompt", "beforeunload"] as const;
@@ -242,12 +252,21 @@ function requestEnded(
   const sent = id === undefined ? undefined : mirror.requests.get(id);
   if (id === undefined || !sent) return mirror;
   const requests = new Map(mirror.requests);
-  requests.delete(id);
+  if ("status" in how) requests.set(id, { ...sent, answered: true });
+  else requests.delete(id);
+  // Logged once: a body that broke off says nothing more.
+  if (sent.answered) return { ...mirror, requests };
   return {
     ...mirror,
     requests,
-    network: logged(mirror.network, { at, ...sent, ...how }, PAGE_LIMITS.networkEntries),
+    network: logged(mirror.network, { ...sent, at, ...how }, PAGE_LIMITS.networkEntries),
   };
+}
+
+/** `mirror` once all of a request's answer is in, or a web socket closed. */
+function requestDone(mirror: Mirror, id: unknown): Mirror {
+  const requests = new Map(mirror.requests);
+  return typeof id === "string" && requests.delete(id) ? { ...mirror, requests } : mirror;
 }
 
 /** `mirror` once the page's own dialog opened. */
@@ -267,7 +286,7 @@ function dialogOpening(mirror: Mirror, p: Params): Mirror {
 }
 
 /** `mirror` once the page sent a request, kept until it ends. */
-function requestSent(mirror: Mirror, p: Params): Mirror {
+function requestSent(mirror: Mirror, p: Params, at: number): Mirror {
   const request = p.request as { method?: string; url?: string } | undefined;
   if (typeof p.requestId !== "string" || !request?.url) return mirror;
   const requests = new Map(mirror.requests);
@@ -275,6 +294,7 @@ function requestSent(mirror: Mirror, p: Params): Mirror {
     method: String(request.method ?? "GET"),
     url: withoutQuery(request.url),
     type: String(p.type ?? "Other"),
+    at,
   });
   while (requests.size > REQUESTS_KEPT) {
     const oldest = requests.keys().next().value;
@@ -327,7 +347,12 @@ export function heard(
     case "Runtime.exceptionThrown":
       return exceptionThrown(mirror, p, at);
     case "Network.requestWillBeSent":
-      return requestSent(mirror, p);
+      return requestSent(mirror, p, at);
+    case "Network.webSocketCreated":
+      return requestSent(mirror, { ...p, type: "WebSocket", request: p }, at);
+    case "Network.loadingFinished":
+    case "Network.webSocketClosed":
+      return requestDone(mirror, p.requestId);
     case "Network.responseReceived": {
       const response = p.response as { status?: number } | undefined;
       return requestEnded(documentStatus(mirror, p), p, at, {

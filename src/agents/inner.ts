@@ -63,12 +63,13 @@ export const stoppedIn = Effect.fn(function* (inner: Inner, tab: string) {
   if (blocked) return yield* stoppedAt(blocked, tab);
 });
 
-/** Until the page is done loading or usable, LOAD_WAIT_MS at most. */
+/** Until the page is done loading or usable, or its dialog holds it,
+ * LOAD_WAIT_MS at most. */
 export const loaded = (inner: Inner, tab: string) =>
   inner.browser
     .until(tab, (each) => {
       const page = pageOf(each);
-      return each.page.state !== "waking" && !(page && coming(page));
+      return each.page.state !== "waking" && !(page && coming(page) && !page.dialog);
     })
     .pipe(Effect.timeoutOption(LOAD_WAIT_MS), Effect.asVoid);
 

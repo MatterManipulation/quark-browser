@@ -79,29 +79,123 @@ it.effect("a page whose content never stays is read 15 s after it came, and wait
   }),
 );
 
-it.effect("a page waiting for data is read once it came and what it brought has settled", () =>
+/** The page's DevTools say a request goes out, its answer begins, all of it is in. */
+const asking = (r: Pick<Rig, "core">, handle: string, requestId: string, type: string) => {
+  const url = "https://b.test/part";
+  const says = (method: string, params = {}) =>
+    r.core.emit({ type: "cdp", handle, method, params: { requestId, type, ...params } });
+  return {
+    sent: () =>
+      type === "WebSocket"
+        ? says("Network.webSocketCreated", { url })
+        : says("Network.requestWillBeSent", { request: { method: "GET", url } }),
+    answered: () => says("Network.responseReceived", { response: { status: 200, url } }),
+    done: () => says(type === "WebSocket" ? "Network.webSocketClosed" : "Network.loadingFinished"),
+  };
+};
+
+/** How often the page was asked whether its content was quiet. */
+const watched = (r: Pick<Rig, "core">) =>
+  r.core.sent.filter(({ params }) => String(params.expression).includes("browser.content")).length;
+
+it.effect("a page still getting what it needs is waited for, and asked nothing meanwhile", () =>
+  Effect.gen(function* () {
+    // An app's script, its styles, a frame, data and its slow body, a socket.
+    const needs = ["Script", "Stylesheet", "Document", "Fetch", "XHR", "EventSource", "WebSocket"];
+    for (const type of needs)
+      for (const comes of [true, false]) {
+        const r = yield* rig;
+        const handle = yield* r.opened(own);
+        const reading = yield* Effect.forkChild(timed(going(r, handle, "https://b.test/picture")));
+        yield* r.until(handle, (state) => state.url === "https://b.test/picture");
+        const part = asking(r, handle, "part", type);
+        part.sent();
+        if (type !== "WebSocket") part.answered();
+        yield* TestClock.adjust("4500 millis");
+        expect({ type, watched: watched(r) }).toEqual({ type, watched: 0 });
+        expect((yield* r.state(handle)).usable).toBeUndefined();
+        if (comes) part.done();
+        const { ms } = yield* Fiber.join(reading);
+        // What it brought is given its half second; what never comes, 15 s.
+        expect(ms).toBeGreaterThanOrEqual(comes ? 5_000 : 15_000);
+        expect(ms).toBeLessThan(comes ? 6_100 : 15_500);
+      }
+  }),
+);
+
+it.effect("a page that loads on with nothing it waits for is waited for, and asked nothing", () =>
   Effect.gen(function* () {
     const r = yield* rig;
     const handle = yield* r.opened(own);
-    const says = (method: string, params: object) =>
-      r.core.emit({ type: "cdp", handle, method, params });
     const reading = yield* Effect.forkChild(timed(going(r, handle, "https://b.test/picture")));
     yield* r.until(handle, (state) => state.url === "https://b.test/picture");
-    says("Network.requestWillBeSent", {
-      requestId: "data",
-      type: "Fetch",
-      request: { method: "GET", url: "https://b.test/data" },
-    });
-    yield* TestClock.adjust("5 seconds");
-    expect((yield* r.state(handle)).usable).toBeUndefined();
-    says("Network.responseReceived", {
-      requestId: "data",
-      type: "Fetch",
-      response: { status: 200, url: "https://b.test/data" },
-    });
+    // Its picture came: a frame still writes its rows, say.
+    asking(r, handle, "picture", "Image").done();
     const { ms } = yield* Fiber.join(reading);
-    expect(ms).toBeGreaterThanOrEqual(5_500);
-    expect(ms).toBeLessThan(6_600);
+    expect(ms).toBeGreaterThanOrEqual(15_000);
+    expect(watched(r)).toBe(0);
+  }),
+);
+
+it.effect("data that came between two looks at the page is given its half second", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const handle = yield* r.opened(own);
+    const reading = yield* Effect.forkChild(timed(going(r, handle, "https://b.test/picture")));
+    yield* r.until(handle, (state) => state.url === "https://b.test/picture");
+    yield* TestClock.adjust("2600 millis");
+    const data = asking(r, handle, "data", "Fetch");
+    data.sent();
+    data.answered();
+    data.done();
+    const { ms } = yield* Fiber.join(reading);
+    expect(ms).toBeGreaterThanOrEqual(3_400);
+    expect(ms).toBeLessThan(4_000);
+  }),
+);
+
+it.effect("a link that brings no page leaves one still coming to go on loading", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const handle = yield* r.pages.create({ profile: PROFILE, url: "https://a.test/slow" });
+    yield* r.until(handle, (state) => state.url === "https://a.test/slow");
+    yield* r.pages.go(handle, { kind: "url", url: "https://a.test/nothing" }, PERSON);
+    yield* r.heard(handle);
+    expect(yield* r.state(handle)).toMatchObject({ url: "https://a.test/slow", loading: true });
+    r.core.emit({ type: "cdp", handle, method: "Page.loadEventFired", params: {} });
+    yield* r.until(handle, (state) => !state.loading);
+  }),
+);
+
+it.effect("an agent waits no longer for a page its dialog holds, and is told of it", () =>
+  Effect.gen(function* () {
+    const r = yield* browserRig;
+    const alerts = (handle: string) =>
+      r.core.emit({
+        type: "cdp",
+        handle,
+        method: "Page.javascriptDialogOpening",
+        params: { type: "alert", message: "Hi", url: "https://a.test/picture" },
+      });
+    const opening = yield* Effect.forkChild(
+      timed(r.calling(own, r.tools.open({ url: "https://a.test/picture" }))),
+    );
+    while (!r.core.pages.size) yield* TestClock.adjust("50 millis");
+    const handle = [...r.core.pages.keys()][0] as string;
+    while (!r.core.page(handle).url) yield* TestClock.adjust("50 millis");
+    alerts(handle);
+    const opened = yield* Fiber.join(opening);
+    expect(opened.ms).toBeLessThan(1_000);
+    expect(opened.answer).toContain('An alert dialog waits: "Hi"');
+    const tab = (yield* r.browser.tabs)[0]?.id as string;
+    const going = yield* Effect.forkChild(
+      timed(r.calling(own, r.tools.navigate({ tab, to: "https://b.test/picture" }))),
+    );
+    while (!r.core.page(handle).url.includes("b.test")) yield* TestClock.adjust("50 millis");
+    alerts(handle);
+    const went = yield* Fiber.join(going);
+    expect(went.ms).toBeLessThan(1_000);
+    expect(went.answer).toContain('An alert dialog waits: "Hi"');
   }),
 );
 

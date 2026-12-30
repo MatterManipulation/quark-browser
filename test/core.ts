@@ -225,7 +225,10 @@ export function fakeCore() {
     if (url.endsWith("/dropped")) return says("Page.frameStoppedLoading", { frameId: "main" });
     says("Page.domContentEventFired");
     // A frame of its own stops, and a picture of its never answers.
-    if (url.endsWith("/picture")) return says("Page.frameStoppedLoading", { frameId: "inner" });
+    if (url.endsWith("/picture")) {
+      says("Network.requestWillBeSent", { requestId: "picture", type: "Image", request: { url } });
+      return says("Page.frameStoppedLoading", { frameId: "inner" });
+    }
     says("Page.loadEventFired");
     says("Page.frameStoppedLoading", { frameId: "main" });
   };

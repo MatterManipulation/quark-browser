@@ -92,7 +92,8 @@ const initialQuietMs = (action: WebAction | undefined): number => {
 
 const hasNewFetch = (mirror: Mirror, prior: ReadonlySet<string>) => {
   for (const [id, req] of mirror.requests) {
-    if (!prior.has(id) && (req.type === "XHR" || req.type === "Fetch")) return true;
+    if (!prior.has(id) && !req.answered && (req.type === "XHR" || req.type === "Fetch"))
+      return true;
   }
   return false;
 };

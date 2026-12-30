@@ -13,7 +13,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { fetching, heard as mirrored, newDocument, newGuest } from "../devtools/mirror.js";
+import { heard as mirrored, needsNothing, newDocument, newGuest } from "../devtools/mirror.js";
 import { whereabouts } from "../devtools/reads.js";
 import { contentQuiet } from "../devtools/steps.js";
 import { menuOf } from "../menu.js";
@@ -63,10 +63,10 @@ const learn = (inner: Inner, surface: Surface) =>
     yield* Effect.forkIn(readScale(link, surface).pipe(Effect.ignore), surface.scope);
   }).pipe(Effect.ignore);
 
-/** When agents read and act on a page that goes on loading (a picture that
- * never answers, a stream): once its document is parsed and has gone
- * `quietMs` without new content or a request for data, from `parsedMs` on, and
- * whatever it does `committedMs` after it came. */
+/** When agents read and act on a page that goes on loading: once what it still
+ * waits for, `parsedMs` after its document is parsed, is nothing its content
+ * needs (a picture that never answers), and that content has stayed for
+ * `quietMs`; and whatever it does `committedMs` after it came. */
 const USABLE = { parsedMs: 3_000, quietMs: 500, committedMs: 15_000 };
 
 /** Whether the page shown now goes on loading for `ms`, with nothing else on its way. */
@@ -90,21 +90,25 @@ const usable = (inner: Inner, surface: Surface, doc: string | undefined) =>
     ),
   );
 
-/** Watches a page once its document is parsed, while it goes on loading. */
+/** Watches a page once its document is parsed, while it goes on loading: the
+ * page itself is asked only once it waits for nothing it needs. */
 const parsed = (inner: Inner, surface: Surface) =>
   Effect.gen(function* () {
     const { core, facts } = yield* SubscriptionRef.get(surface.record);
     const link = ownLink(inner, surface, core?.revision ?? "");
-    let wait = USABLE.parsedMs - USABLE.quietMs;
-    // Whether the stretch watched began with no data on its way.
-    let calm = false;
+    const held = USABLE.parsedMs - USABLE.quietMs;
+    let wait = held;
+    // Where the network log was as the stretch watched began.
+    let from: number | undefined;
     while (yield* stillLoads(surface, facts.doc, wait)) {
       wait = USABLE.quietMs;
-      const fetches = fetching(yield* Ref.get(surface.mirror));
-      const quiet =
-        !fetches && (yield* contentQuiet(link).pipe(Effect.catch(() => Effect.succeed(false))));
-      if (quiet && calm) return yield* usable(inner, surface, facts.doc);
-      calm = !fetches;
+      const mirror = yield* Ref.get(surface.mirror);
+      const { cursor } = mirror.network;
+      if (needsNothing(mirror, (yield* Clock.currentTimeMillis) - held)) {
+        const quiet = yield* contentQuiet(link).pipe(Effect.catch(() => Effect.succeed(false)));
+        if (quiet && from === cursor) return yield* usable(inner, surface, facts.doc);
+        from = cursor;
+      } else from = undefined;
     }
   });
 
@@ -305,12 +309,13 @@ const devtools = (inner: Inner, surface: Surface, event: Extract<WebEvent, { typ
     const stopped = event.method === "Page.frameStoppedLoading" && params?.frameId === mainFrame;
     if (!stopped && event.method !== "Page.loadEventFired") return;
     const { starting, facts } = yield* SubscriptionRef.get(surface.record);
-    // Where it was going came to nothing: the page it shows stays.
+    // Where it was going came to nothing: the page it shows stays, and goes
+    // on loading if it was.
     if (stopped && starting)
       return yield* change(surface, (record) => ({
         ...record,
         starting: false,
-        facts: { ...record.facts, loading: false },
+        facts: { ...record.facts, loading: !loaded },
       }));
     // Said right after the load event too, which it adds nothing to; with none
     // before it, the connection dropped midway.
