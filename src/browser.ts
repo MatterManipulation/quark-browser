@@ -163,6 +163,7 @@ const coreOf = (files: Effect.Success<typeof storedFiles>) =>
         closed: [],
         agents: new Map(),
         activity: new Map(),
+        watched: [],
         windows: [],
         recordings: cutOff(savedTabs, ended),
       }),

@@ -61,12 +61,17 @@ export function PhoneTab({
   const elsewhere = useCall(browserService.passkeyElsewhere);
   const { acts, problem: acting } = useTabActs(client);
   const [over, setOver] = useState<HTMLElement | null>(null);
-  const blank = tab?.url === "about:blank";
   // A new tab is for an address: its page opens in the bar.
+  const blank = tab?.url === "about:blank";
   const inSight = useWindowInSight();
   const recent = useRead(
     browserService.pages,
     tab && blank ? { profile: tab.profile, query: "" } : undefined,
+  );
+  // Its computer draws the page, out of sight there, while this shows it.
+  const watching = useRead(
+    browserService.watch,
+    tab && !blank && inSight ? { id: tab.id } : undefined,
   );
   const profile = view.profiles.find((each) => each.id === tab?.profile);
   const failure = [going, typing, moving, controlling, elsewhere].find(
@@ -134,9 +139,17 @@ export function PhoneTab({
                   onElsewhere={() => void elsewhere.run({ id: tab.id, press: true })}
                 />
                 <p className="browser-phone-said">
-                  {standing(tab, where, profile && !profile.default ? profile.name : undefined)}
+                  {standing(tab, where, {
+                    drawn: view.windows > 0,
+                    profile: profile && !profile.default ? profile.name : undefined,
+                  })}
                 </p>
-                <Picture key={tab.id} tab={tab} />
+                <Picture
+                  // The notes beside it are keyed by the tab alone.
+                  key={`picture ${tab.id}`}
+                  tab={tab}
+                  drawn={watching.kind === "ready" && watching.value}
+                />
                 <Acts
                   acts={[
                     ...acts(tab),
@@ -169,9 +182,13 @@ export function PhoneTab({
   );
 }
 
-/** Where the tab's page is, or why it isn't: a page loads only as a window on
- * its computer draws it. */
-export function standing(tab: TabView, where: string, profile: string | undefined): string {
+/** Where the tab's page is, or why it isn't: a page loads only while one of
+ * Browser's windows on its computer is there to draw it (`drawn`). */
+export function standing(
+  tab: TabView,
+  where: string,
+  { drawn, profile }: { drawn: boolean; profile?: string | undefined },
+): string {
   if (tab.loadFailed) {
     const { title, detail, offline } = errorPage(tab.loadFailed);
     if (offline) return `${where} is offline.`;
@@ -181,24 +198,25 @@ export function standing(tab: TabView, where: string, profile: string | undefine
     return tab.state.problem.code === "PAGE_GONE"
       ? "This page crashed."
       : tab.state.problem.message;
-  if (tab.state.state === "loading") return `Loads once Browser on ${where} shows it.`;
+  if (tab.state.state !== "ready")
+    return drawn ? `Loading on ${where}.` : `Loads once Browser is open on ${where}.`;
   return `Open in Matter on ${where}${profile ? `, in ${profile}` : ""}.`;
 }
 
 /** The page as its computer draws it now, taken again as the page moves on or
- * an agent acts in it. Its computer draws only the tab in front there, and
- * those an agent works in: of any other there is the last one taken here, or none. */
-function Picture({ tab }: { tab: TabView }) {
-  const inSight = useWindowInSight();
-  const drawn = inSight && !!tab.handle && !tab.loadFailed && tab.state.state === "ready";
+ * an agent acts in it. With none of Browser's windows open there it is the
+ * last one taken here, or none. */
+function Picture({ tab, drawn: placed }: { tab: TabView; drawn: boolean }) {
+  const drawn = placed && !tab.loadFailed && tab.state.state === "ready";
   const picture = useRead(browserService.picture, drawn ? { id: tab.id } : undefined);
   const { again } = picture;
   const now = `${tab.visit} ${tab.log.at(-1)?.at}`;
   const [of, setOf] = useState(now);
   useEffect(() => {
-    if (!drawn || of === now) return;
+    if (of === now) return;
     setOf(now);
-    again();
+    // One not drawn meanwhile is read anew as it is.
+    if (drawn) again();
   }, [drawn, of, now, again]);
   const [last, setLast] = useState<{ png: string; visit: number }>();
   const taken = picture.kind === "ready" ? picture.value.png : undefined;

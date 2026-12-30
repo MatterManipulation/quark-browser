@@ -385,6 +385,10 @@ export const browserService = defineService("tabs", {
     input: tab.fields,
     output: Schema.Struct({ id: Schema.String, name: Schema.String, path: Schema.String }),
   },
+  /** Read while a phone's page shows the tab: a window here draws its page
+   * out of sight until shortly after, so it loads and can be pictured: true
+   * once it can. */
+  watch: { errors: [TabNotFound], input: tab.fields, state: Schema.Boolean },
   /** A still page for a held preview; it never places the live page. */
   picture: {
     errors: [...READING, TabEmpty],

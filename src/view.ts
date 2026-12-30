@@ -172,6 +172,8 @@ const tabSchema = Schema.Struct({
   /** An agent's call is under way here, or one ended lately, whoever drives
    * the tab: its page keeps a place out of sight, to go on drawing. */
   worked: Schema.optionalKey(Schema.Literal(true)),
+  /** A phone's page shows this tab: its page keeps a place out of sight too. */
+  watched: Schema.optionalKey(Schema.Literal(true)),
   /** The agent that drives it at work: acting now (a call under way, or
    * just ended), or working (it acted lately). */
   agentAt: Schema.optionalKey(Schema.Union([Schema.Literal("acting"), Schema.Literal("working")])),

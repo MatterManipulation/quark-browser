@@ -71,17 +71,21 @@ const list = (
     {...over}
   />
 );
-const page = (studio: ReturnType<typeof computer>, client = testClient()) => (
+const page = (
+  studio: ReturnType<typeof computer>,
+  over: Partial<React.ComponentProps<typeof PhoneTab>> = {},
+) => (
   <PhoneTab
     view={studio.view}
     tab={studio.view.tabs[0]}
-    client={client}
+    client={testClient()}
     problem={undefined}
     notes={undefined}
     onOpen={none}
     onShow={none}
     onClose={none}
     onHistory={none}
+    {...over}
   />
 );
 
@@ -121,7 +125,7 @@ test("a tab's page on a phone says where it is open, opens its address in the ph
   const openExternal = vi.fn(async () => {});
   const studio = computer("studio", [tabOf()]);
   studio.run.on(browserService.history, () => undefined);
-  await draw([studio], page(studio, testClient({ openExternal })));
+  await draw([studio], page(studio, { client: testClient({ openExternal }) }));
   expect(document.body.textContent).toContain("Open in Matter on studio.");
   await press("Open in this phone's browser");
   expect(openExternal).toHaveBeenCalledWith("https://shop.test/cart");
@@ -141,10 +145,12 @@ test("an address only its own computer can open isn't offered to the phone's bro
 test("a tab's page on a phone shows its picture while its computer can take one, and nothing in its place otherwise", async () => {
   const shown = computer("studio", [tabOf({ handle: "h1" })]);
   shown.run.on(browserService.picture, () => ({ png: "aGk=" }));
+  shown.run.set(browserService.watch, true, { id: "babcdef01" });
   await draw([shown], page(shown));
   expect(document.querySelector("img[alt=Cart]")?.getAttribute("src")).toBe(
     "data:image/png;base64,aGk=",
   );
+  expect(shown.run.callsOf(browserService.picture)).toEqual([{ id: "babcdef01" }]);
   await act(async () => root?.unmount());
   root = undefined;
   // No page is there to picture: none is asked for.
@@ -152,6 +158,18 @@ test("a tab's page on a phone shows its picture while its computer can take one,
   await draw([asleep], page(asleep));
   expect(document.querySelector("img")).toBeNull();
   expect(asleep.run.callsOf(browserService.picture)).toEqual([]);
+});
+
+test("the next tab's page on a phone has its own picture alone, once the one before closed", async () => {
+  const studio = computer("studio", []);
+  studio.run.on(browserService.picture, ({ id }) => ({ png: id }));
+  for (const id of ["aa", "bb"]) {
+    const tab = tabOf({ id, title: id, handle: `h-${id}` });
+    studio.run.set(browserService.watch, true, { id });
+    const notes = <p key={id}>Notes</p>;
+    await draw([studio], page({ ...studio, view: { ...studio.view, tabs: [tab] } }, { notes }));
+  }
+  expect([...document.querySelectorAll("img")].map((each) => each.alt)).toEqual(["bb"]);
 });
 
 test("a tab an agent drives can be taken over from a phone whether or not the agent acts right then", async () => {
@@ -178,12 +196,16 @@ test("a page's question is answered from the phone, in the site's name", async (
 });
 
 test("a phone says why a tab's page isn't there: on its way, failed, or its computer offline", () => {
-  const says = (over: Partial<TabView>) => standing(tabOf(over), "studio", undefined);
+  const says = (over: Partial<TabView>, drawn = true) => standing(tabOf(over), "studio", { drawn });
   const failed = (error: string) => says({ loadFailed: { url: "https://shop.test/", error } });
-  expect(says({ state: { state: "loading" } })).toBe("Loads once Browser on studio shows it.");
+  expect(says({ state: { state: "loading" } })).toBe("Loading on studio.");
+  // None of its windows is there to draw the page.
+  expect(says({ state: { state: "asleep" } }, false)).toBe("Loads once Browser is open on studio.");
   expect(failed("net::ERR_CONNECTION_REFUSED")).toBe(
     "This site can't be reached. shop.test refused to connect.",
   );
   expect(failed("net::ERR_INTERNET_DISCONNECTED")).toBe("studio is offline.");
-  expect(standing(tabOf(), "studio", "Work")).toBe("Open in Matter on studio, in Work.");
+  expect(standing(tabOf(), "studio", { drawn: true, profile: "Work" })).toBe(
+    "Open in Matter on studio, in Work.",
+  );
 });

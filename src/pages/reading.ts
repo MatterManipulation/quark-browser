@@ -9,7 +9,7 @@ import { exactSite } from "../addresses.js";
 import { commandFailed } from "../devtools/link.js";
 import { since } from "../devtools/mirror.js";
 import { metrics, otherFramesFrom, outline } from "../devtools/reads.js";
-import { waitText } from "../devtools/steps.js";
+import { frame, waitText } from "../devtools/steps.js";
 import { inSurface } from "../drawn.js";
 import { PageChanged, TimedOut } from "../failures.js";
 import { type At, agentReads, ownReads } from "./enter.js";
@@ -162,6 +162,11 @@ export const capture = (
 /** A picture for Browser's own window: a note's. */
 export const ownPicture = (inner: Inner, handle: WebHandle, area?: WebRect, document?: string) =>
   ownReads(inner, handle, pictured(inner, area, document));
+
+/** The page has drawn a frame: Chromium refuses a picture of one that hasn't
+ * since a window gave it a place. */
+export const framed = (inner: Inner, handle: WebHandle) =>
+  ownReads(inner, handle, ({ link }) => frame(link));
 
 /** Waits until the page has loaded, or its text shows or goes, at most
  * `timeoutMs`; what didn't come in time fails. */

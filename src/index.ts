@@ -1,4 +1,4 @@
-import { Call, defineQuark, implement } from "@matter/sdk/backend";
+import { Call, defineQuark, implement, State } from "@matter/sdk/backend";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -134,6 +134,10 @@ const windowService = ({ browser, grants, history }: Parts) => {
     removeDownload: ({ id }) => downloads.remove(id),
     cancelDownload: ({ id }) => downloads.cancel(id),
     saveDownload: ({ id, path }) => downloads.save(id, path),
+    watch: Effect.fn(function* ({ id }) {
+      const drawn = yield* State.memory(browserService.watch, false);
+      return { state: drawn, work: browser.watched(id, drawn.set(true)) };
+    }),
     picture: ({ id }) => browser.picture(id),
     savePicture: ({ id, path }) => browser.savePicture(id, path),
     inspect: ({ id, open }) => browser.inspect(id, open),

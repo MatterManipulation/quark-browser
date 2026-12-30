@@ -82,6 +82,8 @@ export interface TabsState {
   readonly agents: ReadonlyMap<string, CallAgent>;
   /** Agents' calls under way in each tab, and when the last one ended. */
   readonly activity: ReadonlyMap<string, { readonly calls: number; readonly ended: number }>;
+  /** Tabs a phone's page shows now. */
+  readonly watched: readonly string[];
   /** Browser's windows that are open, as each says. */
   readonly windows: readonly string[];
   /** Each tab's recording, by the tab's id: the one place one is kept. */
@@ -220,6 +222,7 @@ export function tabView(state: TabsState, tab: Tab, now: number): TabView {
     ...recordingView(state.recordings.get(tab.id), page?.recording),
     notes: tab.notes.map(noteView),
     ...agentAt(state.activity, tab.id, page?.driver, now),
+    ...(state.watched.includes(tab.id) ? { watched: true as const } : {}),
   };
 }
 

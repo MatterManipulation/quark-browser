@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- On a phone Browser is a list of your tabs, with who works in each, and a page for each one. It says where the tab is open, shows its picture while that computer shows it, and has **Open in this phone's browser**, **Copy address**, **Reload** and **Close tab**. The bar at the foot is its address. **Take over**, your notes and what a page asks are there too.
+- On a phone Browser is a list of your tabs, with who works in each, and a page for each one. It says where the tab is open, shows its picture, which that computer takes while Browser is open there, and has **Open in this phone's browser**, **Copy address**, **Reload** and **Close tab**. The bar at the foot is its address. **Take over**, your notes and what a page asks are there too.
 - A page's own alert, confirm or prompt can be answered again. Once an agent's click had opened one, its answer, new tabs and closing a tab all waited forever.
 - Agent actions settle faster on the backend clock (waiting for action-triggered XHR/Fetch up to 1 s and a quiet page instead of a fixed in-page timer), avoiding background-tab timer throttling and delayed-dialog stalls, while setup retries if a new tab's revision moves mid-attach and busy network/console pages no longer redraw unrelated UI.
 - Browser's skill tells an agent how to use Browser on another of your computers.

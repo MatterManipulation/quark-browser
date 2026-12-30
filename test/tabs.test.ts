@@ -552,6 +552,31 @@ it.effect(
     }),
 );
 
+it.effect(
+  "a tab a phone shows is marked for the windows to draw, awake once one is open, and let go as the phone leaves",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* browserRig;
+      const tab = yield* r.tab("https://a.test/");
+      yield* r.browser.present("w0", false);
+      yield* r.until(tab, ({ page }) => page.state === "asleep");
+      const drawn = yield* Deferred.make<void>();
+      const phone = yield* Effect.forkChild(
+        r.browser.watched(tab, Deferred.succeed(drawn, undefined)),
+      );
+      yield* Effect.yieldNow;
+      // No window is there to draw it: it wakes nothing and opens none.
+      expect((yield* r.browser.tab(tab)).watched).toBe(true);
+      expect((yield* r.browser.need(tab)).page.state).toBe("asleep");
+      yield* r.browser.present("w1", true);
+      yield* Deferred.await(drawn);
+      expect((yield* r.browser.need(tab)).page.state).toBe("open");
+      yield* Fiber.interrupt(phone);
+      expect((yield* r.browser.tab(tab)).watched).toBeUndefined();
+      expect(r.opened).toEqual([]);
+    }),
+);
+
 it.effect("when Browser is full, a page a place draws is never the one put to sleep", () =>
   Effect.gen(function* () {
     const r = yield* browserRig;

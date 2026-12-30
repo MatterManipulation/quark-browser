@@ -6,14 +6,15 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { views } from "../../ui/views.js";
 import { logged, TabHidden } from "../failures.js";
 import type { Shortcut } from "../shortcuts.js";
 import type { PageMenu } from "../view.js";
 import { type Core, need, until } from "./core.js";
-import { sleepUnkept } from "./life.js";
-import { pageOf, tabOf } from "./state.js";
+import { sleepUnkept, wake } from "./life.js";
+import { handleOf, pageOf, tabOf } from "./state.js";
 
 /** How long a window Browser asked for has to say it opened before Browser asks again. */
 const WINDOW_OPENING_MS = 5_000;
@@ -86,6 +87,32 @@ const undrawn = (core: Core, tab: string) =>
     ),
   );
 
+/** Has the tab's page drawn out of sight for as long as this runs, as a
+ * phone's page shows it, and says `drawn` once it is. It wakes as one of
+ * Browser's windows is there to draw it; with none open it opens none. */
+const watched = <E>(core: Core, tab: string, drawn: Effect.Effect<void, E>) => {
+  const said = (add: readonly string[]) =>
+    SubscriptionRef.update(core.state, (all) => ({
+      ...all,
+      watched: [...all.watched.filter((each) => each !== tab), ...add],
+    }));
+  const draws = SubscriptionRef.changes(core.state).pipe(
+    Stream.filter((all) => all.windows.length > 0),
+    Stream.runHead,
+    Effect.andThen(wake(core, tab)),
+    Effect.andThen(until(core, tab, (each) => !!pageOf(each)?.shown)),
+    // One that went on meanwhile has its place all the same.
+    Effect.flatMap((each) => Effect.ignore(core.pages.framed(handleOf(each) ?? ""))),
+    Effect.andThen(drawn),
+    Effect.andThen(Effect.never),
+  );
+  return Effect.acquireUseRelease(
+    said([tab]),
+    () => draws,
+    () => said([]),
+  );
+};
+
 /** One of Browser's shortcuts, pressed in a page, for the window showing its tab. */
 const pressed = (core: Core, tab: string, shortcut: Shortcut) =>
   SubscriptionRef.update(core.state, (all) =>
@@ -123,6 +150,7 @@ export const makeWindows = (core: Core) =>
       present: (window: string, open: boolean) => present(inner, window, open),
       windowFor: (tab: string) => windowFor(inner, tab),
       undrawn: (tab: string) => undrawn(core, tab),
+      watched: <E>(tab: string, drawn: Effect.Effect<void, E>) => watched(core, tab, drawn),
       pressed: (tab: string, shortcut: Shortcut) => pressed(core, tab, shortcut),
       menu: (tab: string, menu: PageMenu) => contextMenu(core, tab, menu),
       opened: (from: string, tab: string) => opened(core, from, tab),
