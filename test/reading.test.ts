@@ -264,3 +264,32 @@ test("a long line is cut between words, never inside a word or a link, a footnot
   }
   expect(read.join(" ")).toBe(words);
 });
+
+test("a closed dropdown of many options is one line of the first view, which counts them; asked for, they are all read", () => {
+  const options = (count: number, indent: string) =>
+    Array.from({ length: count }, (_, at) => `${indent}- option "Land ${at}" [ref=${100 + at}]`);
+  const page = (state = "", count = 30) =>
+    parse(
+      [
+        `- combobox "Country" = "Land 0"${state} [ref=1]`,
+        ...options(count, "  "),
+        '- button "Pay now" [ref=2]',
+      ].join("\n"),
+    );
+  const refs = pageRefs().page("p");
+  const first = firstView(page(), refs, 4_000);
+  expect(first.lines).toEqual([
+    'e1 combobox "Country" = "Land 0" [30 options: `of` it reads them]',
+    'e2 button "Pay now"',
+  ]);
+  expect(first.left).toBeUndefined();
+  expect(subtree(page(), refs, 1, 0, 4_000)?.lines).toHaveLength(31);
+  expect(found(page(), refs, "land 29", 0, 4_000).lines).toHaveLength(1);
+  // A few options, or a list that is open, are listed as they are.
+  expect(firstView(page("", 10), refs, 4_000).lines).toHaveLength(12);
+  expect(firstView(page(" [expanded]"), refs, 4_000).lines).toHaveLength(32);
+  // Nor is a search field or a button inside one ever hidden.
+  const custom = page();
+  custom.splice(1, 0, { depth: 1, role: "textbox", label: '"Search"', node: 3 });
+  expect(firstView(custom, refs, 4_000).lines).toHaveLength(33);
+});

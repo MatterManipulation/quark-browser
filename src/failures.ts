@@ -175,7 +175,7 @@ export class NotSelect extends CodedError<NotSelect>()("WEB_NOT_SELECT", {
 
 export class NoOption extends CodedError<NoOption>()("WEB_NO_OPTION", {
   message: "None of its options has those values or labels.",
-  agentGuidance: "Take a snapshot to read its options.",
+  agentGuidance: "Take a snapshot with `of` and its ref to read its options.",
 }) {}
 
 /** What an agent gave doesn't make an action: `problem` says what is missing or wrong. */

@@ -185,10 +185,34 @@ function fit(all: string[], start: number, budget: number): { lines: string[]; n
 export const OUT_OF_VIEW =
   'Out of view, its headings and links and what can be acted on; `of: "text"` reads all its words:';
 
+/** The most options of a closed dropdown the first view lists. */
+const OPTIONS_LISTED = 10;
+
+/** The lines, each closed dropdown of many options in one that counts them:
+ * a page's countries would push all after them out of the first view. One
+ * that holds anything else (a search field, a button) stays as it is. */
+const folded = (lines: readonly Line[]) => {
+  const kept: Line[] = [];
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at] as Line;
+    let end = at + 1;
+    if (line.role === "combobox" && !line.label.includes("[expanded]"))
+      while ((lines[end]?.depth ?? 0) > line.depth) end++;
+    const inside = lines.slice(at + 1, end);
+    if (inside.length > OPTIONS_LISTED && inside.every((each) => each.role === "option")) {
+      const count = `[${inside.length} options: \`of\` it reads them]`;
+      kept.push({ ...line, label: line.label ? `${line.label} ${count}` : count });
+      at = end - 1;
+    } else kept.push(line);
+  }
+  return kept;
+};
+
 /** The first view of a page: what is in view, in document order (its
  * headings, what can be acted on, and its words, each line short), then
  * what is out of view (headings and what can be acted on), within `budget`. */
-export function firstView(lines: Line[], refs: PageRefs, budget: number): Read {
+export function firstView(all: Line[], refs: PageRefs, budget: number): Read {
+  const lines = folded(all);
   const pick = (part: Line[], withWords: boolean) =>
     part.flatMap((line) =>
       line.role === "heading" || line.node !== undefined
