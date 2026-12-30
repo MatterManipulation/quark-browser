@@ -42,6 +42,29 @@ it.effect(
     }),
 );
 
+it.effect("Back is off at a page's first address: only its blank start is before it", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const own = agent("own");
+    const handle = yield* r.opened(own);
+    const goes = (kind: "back" | "forward") =>
+      through(codeOf(r.calling(own, r.pages.navigate(handle, { kind }, own))));
+    const { url: first, canGoBack } = yield* r.state(handle);
+    expect(canGoBack).toBe(false);
+    expect(yield* goes("back")).toBe("WEB_NO_HISTORY");
+    // The page's own history is as it was: there and back, and no further.
+    yield* through(going(r, handle, "https://b.test/"));
+    expect(yield* r.state(handle)).toMatchObject({ canGoBack: true, canGoForward: false });
+    yield* through(r.calling(own, r.pages.navigate(handle, { kind: "back" }, own)));
+    expect(yield* r.state(handle)).toMatchObject({
+      url: first,
+      canGoBack: false,
+      canGoForward: true,
+    });
+    expect((yield* r.state(handle)).url).not.toBe("about:blank");
+  }),
+);
+
 it.effect("a navigation that failed fails only itself: the next isn't told its error", () =>
   Effect.gen(function* () {
     const r = yield* rig;

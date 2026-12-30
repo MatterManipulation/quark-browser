@@ -267,6 +267,11 @@ export const metrics = (link: Link) =>
 
 const ICON = `(() => { const link = document.querySelector('link[rel~="icon"]'); return link ? link.href : null; })()`;
 
+/** Whether no page the tab went to is before the one at `at` in its history:
+ * each starts on a blank one of Matter's own, which nobody went to. */
+export const isFirst = (at: number, entries: readonly { url: string }[]) =>
+  at === 0 || (at === 1 && entries[0]?.url === "about:blank");
+
 /** What the page says of itself now: where it is in its history, its title
  * there, and its icon's address when it names one on the web. */
 export const whereabouts = Effect.fn(function* (link: Link) {
@@ -282,7 +287,7 @@ export const whereabouts = Effect.fn(function* (link: Link) {
   });
   return {
     here: entries[currentIndex],
-    canGoBack: currentIndex > 0,
+    canGoBack: !isFirst(currentIndex, entries),
     canGoForward: currentIndex < entries.length - 1,
     ...(typeof icon === "string" && /^https?:/.test(icon) ? { favicon: icon } : {}),
   };
