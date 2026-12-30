@@ -138,6 +138,11 @@ const windowService = ({ browser, grants, history }: Parts) => {
       const drawn = yield* State.memory(browserService.watch, false);
       return { state: drawn, work: browser.watched(id, drawn.set(true)) };
     }),
+    icon: Effect.fn(function* ({ id, icon }) {
+      const { handle } = yield* browser.tab(id);
+      const data = handle && (yield* pages.icon(handle, icon));
+      return data ? { data } : {};
+    }),
     picture: ({ id }) => browser.picture(id),
     savePicture: ({ id, path }) => browser.savePicture(id, path),
     inspect: ({ id, open }) => browser.inspect(id, open),

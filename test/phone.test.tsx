@@ -128,6 +128,8 @@ test("a phone's list leads each tab with its site: its icon once it is there, el
     tabOf({ id: "dd", url: "http://127.0.0.1:5174/", title: "Vite docs" }),
     tabOf({ id: "ee", url: "about:blank", title: "" }),
   ]);
+  const asked = "data:image/png;base64,aGk=";
+  studio.run.on(browserService.icon, () => ({ data: asked }));
   await draw([studio], list(studio));
   const marks = () =>
     [...document.querySelectorAll<HTMLElement>("nav .browser-site-mark")].map((mark) => [
@@ -142,11 +144,31 @@ test("a phone's list leads each tab with its site: its icon once it is there, el
   expect(docs?.[0]).toBe("V");
   expect(app?.[1]).not.toBe(docs?.[1]);
   expect(blank).toEqual(["", undefined]);
+  // The phone draws what the computer read, never the site's own address.
   const icon = document.querySelector<HTMLImageElement>("nav .browser-site-mark img");
+  expect(icon?.getAttribute("src")).toBe(asked);
+  expect(document.body.innerHTML).not.toContain("https://shop.test/icon.png");
+  expect(studio.run.callsOf(browserService.icon)).toEqual([
+    { id: "aa", icon: "https://shop.test/icon.png" },
+  ]);
   await act(async () => icon?.dispatchEvent(new Event("load")));
   expect(marks()[0]).toEqual(["", undefined]);
   await act(async () => icon?.dispatchEvent(new Event("error")));
   expect(marks()[0]).toEqual(shop);
+});
+
+test("a site's icon that can't be had, or isn't data, is its letter on a phone, and nothing is said", async () => {
+  const studio = computer("studio", [tabOf({ icon: "https://shop.test/icon.png" })]);
+  const mark = () => document.querySelector("nav .browser-site-mark");
+  studio.run.fail(browserService.icon, { code: "WEB_SURFACE_GONE", message: "Gone." });
+  await draw([studio], list(studio));
+  expect([mark()?.textContent, mark()?.querySelector("img")]).toEqual(["S", null]);
+  expect(document.body.textContent).not.toContain("Gone.");
+  await act(async () => root?.unmount());
+  root = undefined;
+  studio.run.on(browserService.icon, () => ({ data: "https://shop.test/icon.png" }));
+  await draw([studio], list(studio));
+  expect([mark()?.textContent, mark()?.querySelector("img")]).toEqual(["S", null]);
 });
 
 test("a phone's list leaves out a computer with no tab open", async () => {

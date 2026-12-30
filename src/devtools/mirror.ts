@@ -69,6 +69,8 @@ export interface Mirror {
   readonly mainFrame?: string;
   /** Browser's isolated world in the document shown, once made. */
   readonly world?: number;
+  /** The icon Browser itself loaded in the document shown, `address#mark` (`pages/icon.ts`). */
+  readonly icon?: string;
   /** The accessibility domain is on for the document shown. */
   readonly accessibility: boolean;
   /** Browser's script painting a plain page white in new documents, by its id. */
@@ -264,8 +266,14 @@ function dialogOpening(mirror: Mirror, p: Params): Mirror {
 
 /** `mirror` once the page sent a request, kept until it ends. */
 function requestSent(mirror: Mirror, p: Params): Mirror {
-  const request = p.request as { method?: string; url?: string } | undefined;
+  const request = p.request as
+    | { method?: string; url?: string; urlFragment?: string; postData?: string }
+    | undefined;
   if (typeof p.requestId !== "string" || !request?.url) return mirror;
+  // Browser's own load of an icon, or the report that the page's policy refused it.
+  const [address, mark] = mirror.icon?.split("#") ?? [];
+  const refused = request.postData?.includes(`"blocked-uri":"${address}"`);
+  if (mark && (request.urlFragment === `#${mark}` || refused)) return mirror;
   const requests = new Map(mirror.requests);
   requests.set(p.requestId, {
     method: String(request.method ?? "GET"),

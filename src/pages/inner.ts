@@ -54,6 +54,8 @@ export interface Inner {
   /** The sites the person answered Not now about in this run, as
    * `profile site`: their next card offers Block this site. Nothing stored. */
   readonly notNow: Ref.Ref<ReadonlySet<string>>;
+  /** Sites' icons as data, by `profile address`: each read once in this run. */
+  readonly icons: Map<string, Effect.Effect<string | undefined>>;
   /** Chromium's Chrome user-agent identity, read once per Browser run. */
   readonly identity: Ref.Ref<ChromeIdentity | undefined>;
 }

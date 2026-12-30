@@ -389,6 +389,12 @@ export const browserService = defineService("tabs", {
    * out of sight until shortly after, so it loads and can be pictured: true
    * once it can. */
   watch: { errors: [TabNotFound], input: tab.fields, state: Schema.Boolean },
+  /** The tab's `icon` as a `data:` address, for a phone; none when it can't be had. */
+  icon: {
+    errors: [TabNotFound, SurfaceGone],
+    input: { ...tab.fields, icon: Schema.String },
+    output: Schema.Struct({ data: Schema.optionalKey(Schema.String) }),
+  },
   /** A still page for a held preview; it never places the live page. */
   picture: {
     errors: [...READING, TabEmpty],

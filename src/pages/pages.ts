@@ -248,6 +248,7 @@ const make = Effect.gen(function* () {
     theme: yield* Ref.make<{ readonly backdrop?: string }>({}),
     downloads: yield* Ref.make<DownloadsBy>(new Map()),
     notNow: yield* Ref.make<ReadonlySet<string>>(new Set()),
+    icons: new Map(),
     identity: yield* Ref.make<ChromeIdentity | undefined>(undefined),
   };
 
