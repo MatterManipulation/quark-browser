@@ -223,9 +223,7 @@ const pageSaid =
             opener: tab.id,
             openedBy: event.from,
           });
-          // The agent whose page opened it is at work there too.
-          if (holder.kind === "agent") yield* during(core, id, Effect.void);
-          else if (!event.background) yield* windows.opened(tab.id, id);
+          if (holder.kind !== "agent" && !event.background) yield* windows.opened(tab.id, id);
           return;
         }
         case "shortcut":

@@ -98,21 +98,17 @@ export const enable = Effect.fn(function* (
 
 /** Has the page think it is seen and has focus, whatever Matter's windows
  * show, so an agent's typing reaches it, and it draws, while the person's
- * focus stays theirs; or no longer, when a page nobody sees rests, as in
- * Chrome. */
-export const attend = (link: Link, enabled: boolean) =>
-  Effect.asVoid(link.send("Emulation.setFocusEmulationEnabled", { enabled }));
-
-/** How long a page that rested is given to draw what it put off. */
-const CATCH_UP_MS = 500;
+ * focus stays theirs. Any other page rests while nobody sees it, as in Chrome. */
+export const attend = (link: Link) =>
+  link.send("Emulation.setFocusEmulationEnabled", { enabled: true });
 
 /** Until the page drew a frame, with what it put off to its next one while it
- * rested: one that draws none (its dialog holds it, say) isn't waited on. */
+ * rested, or half a second went by. The page ends the wait itself: a command
+ * taken back that never ends leaves Matter waiting for it. */
 export const caughtUp = (link: Link) =>
-  evaluate(link, "new Promise(requestAnimationFrame)", { awaitPromise: true }).pipe(
-    Effect.catchIf(commandFailed, () => Effect.void),
-    Effect.timeoutOption(CATCH_UP_MS),
-  );
+  evaluate(link, "new Promise((go) => { requestAnimationFrame(go); setTimeout(go, 500); })", {
+    awaitPromise: true,
+  }).pipe(Effect.catchIf(commandFailed, () => Effect.void));
 
 /** One frame's tree and the iframe element that holds it, when its document
  * is in this page's process; nothing for a frame Chromium won't read here. */

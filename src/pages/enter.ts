@@ -120,37 +120,20 @@ const found = (inner: Inner, surface: Surface) =>
     }),
   );
 
-/** Has the page think it is seen and has focus, or no longer, whatever
- * document it goes on to meanwhile. */
-const attending = (inner: Inner, surface: Surface, on: boolean) =>
-  found(inner, surface).pipe(
-    Effect.flatMap(({ link }) =>
-      attend(link, on).pipe(Effect.andThen(on ? caughtUp(link) : Effect.void)),
-    ),
-    Effect.retry({ while: (failure) => failure instanceof PageChanged }),
-  );
-
-/** The page thinks it is seen, and has drawn since, before anything of an
- * agent's reaches it. One its dialog holds hears nothing until that is
- * answered: the next call tells it. */
+/** The page thinks it is seen, whatever document it goes on to meanwhile, and
+ * has drawn since, before anything of an agent's reaches it; from then on for
+ * good. One its dialog holds hears nothing until that is answered: the next
+ * call tells it. */
 const attended = (inner: Inner, surface: Surface) =>
   Effect.gen(function* () {
     const record = yield* SubscriptionRef.get(surface.record);
     if (record.attended || record.dialog) return;
-    yield* attending(inner, surface, true);
+    yield* found(inner, surface).pipe(
+      Effect.flatMap(({ link }) => Effect.andThen(attend(link), caughtUp(link))),
+      Effect.retry({ while: (failure) => failure instanceof PageChanged }),
+    );
     yield* change(surface, (record) => ({ ...record, attended: true }));
   });
-
-/** No agent is at work on the page any more: it is seen only while it is. */
-export const rest = (inner: Inner, handle: WebHandle) =>
-  Effect.gen(function* () {
-    const surface = yield* need(inner, handle);
-    // Told while a dialog holds the page, it would keep the dialog's answer waiting.
-    yield* until(surface, ({ dialog }) => !dialog);
-    yield* change(surface, (record) => ({ ...record, attended: false }));
-    yield* ready(inner, surface);
-    yield* attending(inner, surface, false);
-  }).pipe(Effect.ignore);
 
 /** After a take that changed who drives: everything that stood on the page
  * before ends, and the page's own requests go to the person or wait. */
@@ -258,8 +241,6 @@ export const agentReads = <A, E, R>(
   handle: WebHandle,
   actor: AgentActor,
   work: (at: At) => Effect.Effect<A, E, R>,
-  /** Whether it reads the page itself, not only what Browser kept of it. */
-  ofPage = true,
 ) =>
   Effect.gen(function* () {
     const { surface, agent, life, why, moved } = yield* asAgent(inner, handle, actor);
@@ -273,7 +254,7 @@ export const agentReads = <A, E, R>(
       moved(
         ready(inner, surface).pipe(
           Effect.andThen(present),
-          Effect.andThen(ofPage ? attended(inner, surface) : Effect.void),
+          Effect.andThen(attended(inner, surface)),
           Effect.andThen(found(inner, surface)),
           Effect.flatMap(work),
         ),

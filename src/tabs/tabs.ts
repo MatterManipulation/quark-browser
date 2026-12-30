@@ -29,7 +29,6 @@ import {
   type WebNavigation,
   type WebOpening,
 } from "../pages/model.js";
-import { during } from "./agents.js";
 import { type Core, need, tabs, tell, update } from "./core.js";
 import { named, remake, wake, wakeAt, wakeFor } from "./life.js";
 import { addProfile, defaultProfile, profileOf, profiles, renameProfile } from "./profiles.js";
@@ -110,7 +109,7 @@ const open = (core: Core, input: NewTab) =>
 const openFor = (core: Core, input: NewTab, agent: AgentActor) =>
   add(core, input).pipe(
     Effect.tap((id) =>
-      during(core, id, wakeFor(core, id, agent)).pipe(
+      wakeFor(core, id, agent).pipe(
         // A page the person said no to leaves no tab behind.
         Effect.onError(() => close(core, id, { remember: false, agent: agent.agent.id })),
       ),

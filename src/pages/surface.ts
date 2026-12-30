@@ -84,8 +84,8 @@ export interface PageRecord {
   /** Where the page goes once its guest is set up, until it commits there
    * (or fails to): a guest drawn anew meanwhile goes there too. */
   readonly pending?: string;
-  /** Whether the page thinks it is seen and has focus (`attend`), as while an
-   * agent is at work here; unsaid until one has been, or its work ended. */
+  /** The page thinks it is seen and has focus (`attend`), as an agent has been
+   * at work here. */
   readonly attended?: boolean;
   /** The page's requests Matter holds for an answer, oldest first. */
   readonly asks: readonly WebRequestOfPage[];

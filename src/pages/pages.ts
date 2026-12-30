@@ -26,7 +26,7 @@ import { OwnCards } from "../own-cards.js";
 import { makeAgents } from "./agents.js";
 import { siteNeeds } from "./authority.js";
 import { needsToOpen } from "./consent.js";
-import { consentToOpen, rest } from "./enter.js";
+import { consentToOpen } from "./enter.js";
 import { gone, heard } from "./heard.js";
 import {
   answersChanged,
@@ -275,8 +275,6 @@ const make = Effect.gen(function* () {
       asking: Effect.Effect<void>,
     ) => consentToOpen(inner, profile.id, url, agent, asking),
     ...makeOperations(inner),
-    /** No agent is at work on the page any more. */
-    rest: (handle: WebHandle) => rest(inner, handle),
     /** The page now. */
     state: (handle: WebHandle) =>
       need(inner, handle).pipe(Effect.flatMap((surface) => pageState(inner, surface))),

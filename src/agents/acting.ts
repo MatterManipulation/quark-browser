@@ -445,7 +445,7 @@ export const record = Effect.fn(function* (inner: Inner, input: RecordInput) {
     yield* inner.browser.logLine(input.tab, "Stopped recording");
     return `Saved the recording of tab ${input.tab}: ${kept.path}. A WebM video with no sound; read it as a file, nothing opened it.`;
   }
-  yield* inner.browser.during(input.tab, inner.browser.recordings.startFor(input.tab, actor));
+  yield* inner.browser.recordings.startFor(input.tab, actor);
   yield* inner.browser.logLine(input.tab, "Started recording");
   return `Recording tab ${input.tab}, no sound, for at most 60 s; the person sees it. Stop it with record and "stop" to get its file.`;
 });

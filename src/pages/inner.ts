@@ -270,7 +270,7 @@ const setUp = (inner: Inner, surface: Surface, revision: string) => {
       // in one batch before the first navigation starts.
       const identity = yield* enable(link, known, [
         apply(inner, surface),
-        ...(seen ? [attend(link, true)] : []),
+        ...(seen ? [attend(link)] : []),
         ...(typeof size === "object" ? [emulate(link, size, fit)] : []),
       ]);
       if (!known && identity) yield* Ref.set(inner.identity, identity);
