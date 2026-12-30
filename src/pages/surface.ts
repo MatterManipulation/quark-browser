@@ -57,10 +57,12 @@ export interface Facts {
 }
 
 /** Whether the guest a window draws is set up: its DevTools domains on, its
- * directives applied, and where it was meant to go asked for. */
+ * directives applied, and where it was meant to go asked for. `asked`: only
+ * that server's answer is still to come, which the person needn't wait for to
+ * go elsewhere or stop. */
 export type Setup =
   | { readonly state: "none" }
-  | { readonly state: "running" }
+  | { readonly state: "running"; readonly asked?: true }
   | { readonly state: "ready" }
   | { readonly state: "failed"; readonly failure: LinkFailure };
 

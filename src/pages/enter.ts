@@ -56,8 +56,9 @@ export interface At {
   ) => Effect.Effect<unknown, LinkFailure>;
 }
 
-/** The page's guest is drawn and set up. */
-const ready = (inner: Inner, surface: Surface) =>
+/** The page's guest is drawn and set up; for who `leaves`, up to where it was
+ * meant to go having been asked for. */
+const ready = (inner: Inner, surface: Surface, leaves = false) =>
   Effect.gen(function* () {
     const drawn = yield* until(surface, (record) => !!record.core?.attached).pipe(
       Effect.timeoutOption(SHOWN_MS),
@@ -66,11 +67,14 @@ const ready = (inner: Inner, surface: Surface) =>
     yield* setUpIfNeeded(inner, surface);
     const { setup, core } = yield* until(
       surface,
-      (record) => record.setup.state !== "running" || !record.core?.attached,
+      (record) =>
+        record.setup.state !== "running" ||
+        (leaves && !!record.setup.asked) ||
+        !record.core?.attached,
     );
     if (setup.state === "failed") return yield* Effect.fail(setup.failure);
     // Its guest went as it was set up.
-    if (setup.state !== "ready" || !core?.attached) return yield* new PageChanged();
+    if (setup.state === "none" || !core?.attached) return yield* new PageChanged();
   });
 
 /** The page's record while Browser still has the page. */
@@ -335,7 +339,7 @@ export const ownChanges = <A, E, R>(
   Effect.gen(function* () {
     const surface = yield* need(inner, handle);
     const why = ownWhy(inner, surface);
-    yield* stage([surface.changes], ready(inner, surface), why);
+    yield* stage([surface.changes], ready(inner, surface, intent.leaves), why);
     yield* take(surface, (record) => ownTakes(record, actor, intent.what)).pipe(
       Effect.flatMap((driverChanged) => driverEnded(inner, surface, driverChanged)),
     );

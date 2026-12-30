@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- In a new tab whose site doesn't answer, you can type another address or press Stop: the tab no longer waits for that site first.
 - Agent actions settle faster on the backend clock (waiting for action-triggered XHR/Fetch up to 1 s and a quiet page instead of a fixed in-page timer), avoiding background-tab timer throttling and delayed-dialog stalls, while setup retries if a new tab's revision moves mid-attach and busy network/console pages no longer redraw unrelated UI.
 - Browser's skill tells an agent how to use Browser on another of your computers.
 - A tab at another computer's `localhost` (a dev server an agent started there) shows where you sit, live reload included, as your own view of that page, where a card was. It and an agent's tab there don't move each other: where that tab goes is said, with **Go there**. **Reload** opens it anew. Where it can't load it says why, with **Try again**, and it comes back by itself once that computer does. A phone, and any other address, keep the card.
