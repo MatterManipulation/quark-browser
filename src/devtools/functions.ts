@@ -290,8 +290,10 @@ export const SELECT_VALUES = `function (values) {
   return "selected";
 }`;
 export const WAIT_FOR = `function (text, gone, ms) {
-  const shows = (needle) => (document.body ? document.body.innerText : "").includes(needle);
-  const done = () => (text === null || shows(text)) && (gone === null || !shows(gone));
+  const done = () => {
+    const shown = document.body ? document.body.innerText : "";
+    return (text === null || shown.includes(text)) && (gone === null || !shown.includes(gone));
+  };
   return new Promise((resolve) => {
     if (done()) return resolve(true);
     let looked = 0, later;
@@ -303,9 +305,10 @@ export const WAIT_FOR = `function (text, gone, ms) {
       resolve(met);
     };
     const look = () => {
+      clearTimeout(later);
       later = undefined;
+      if (done()) return end(true);
       looked = performance.now();
-      if (done()) end(true);
     };
     // A page also shows and hides by a class or a style, which it may change
     // every frame to move something: those are looked at ten times a second.
