@@ -10,6 +10,7 @@ import type { Visited } from "../src/history.js";
 import { browserService } from "../src/service.js";
 import { Icon } from "./icons.js";
 import type { views } from "./views.js";
+import { usePresent } from "./windows.js";
 
 /** What failed, as the window says it. */
 type Problem = ReturnType<typeof problemOf>;
@@ -48,6 +49,7 @@ export function HistoryPlace({ params }: PlaceProps<typeof views, "history">) {
   const [query, setQuery] = useState("");
   const [problem, setProblem] = useState<Problem | undefined>();
   useWindowName("History");
+  const presentProblem = usePresent(view?.started, false);
   const profiles = view?.profiles ?? [];
   const profile =
     profiles.find((each) => each.id === params.profile) ?? profiles.find((each) => each.default);
@@ -143,7 +145,7 @@ export function HistoryPlace({ params }: PlaceProps<typeof views, "history">) {
         </div>
       )}
       <ProblemNotice
-        problem={[forgetPageCall.problem, openCall.problem, pagesCall.problem].find(
+        problem={[forgetPageCall.problem, openCall.problem, pagesCall.problem, presentProblem].find(
           (failure) => failure,
         )}
       />

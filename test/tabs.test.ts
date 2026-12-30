@@ -19,6 +19,7 @@ import type { SavedTab } from "../src/model.js";
 import type { AgentActor } from "../src/pages/model.js";
 import { PAGES_AWAKE } from "../src/tabs/life.js";
 import { handleOf, pageOf } from "../src/tabs/state.js";
+import { LEFT_MS } from "../src/tabs/windows.js";
 import { type BrowserRig, browserRig, browserRigWith } from "./browser-rig.js";
 import { DEFAULT_ID, other } from "./identities.js";
 import { agent, codeOf, through } from "./rig.js";
@@ -513,6 +514,8 @@ it.effect(
       yield* r.browser.present("w1", false);
       expect((yield* r.browser.need(quiet)).page.state).toBe("open");
       yield* r.browser.present("w0", false);
+      yield* TestClock.adjust(LEFT_MS);
+      yield* r.until(quiet, (tab) => tab.page.state === "asleep");
       expect(
         yield* Effect.forEach([quiet, loud, asking, agents], (id) =>
           r.browser.need(id).pipe(Effect.map((tab) => tab.page.state)),
@@ -541,6 +544,8 @@ it.effect(
       // A box in Code holds the tab: Matter says a place draws its page.
       yield* r.drawnElsewhere(held, true);
       yield* r.browser.present("w0", false);
+      yield* TestClock.adjust(LEFT_MS);
+      yield* r.until(loose, (tab) => tab.page.state === "asleep");
       const states = Effect.forEach([held, loose], (id) =>
         r.browser.need(id).pipe(Effect.map((tab) => tab.page.state)),
       );
@@ -870,12 +875,13 @@ it.effect(
       const quiet = yield* r.tab("https://c.test/");
       // Matter is slow to close the first page: the others' turn hasn't come.
       const held = yield* holdClosing(r, first);
-      const closed = yield* Effect.forkChild(r.browser.present("w0", false));
+      yield* r.browser.present("w0", false);
+      yield* TestClock.adjust(LEFT_MS);
       yield* held.reached;
       const own = agent("own");
       yield* through(r.calling(own, r.tools.navigate({ tab: taken, to: "https://b.test/next" })));
       yield* held.release;
-      yield* Fiber.join(closed);
+      yield* r.until(quiet, (tab) => tab.page.state === "asleep");
       expect(
         yield* Effect.forEach([first, taken, quiet], (id) =>
           r.browser.need(id).pipe(Effect.map((tab) => tab.page.state)),
@@ -885,18 +891,21 @@ it.effect(
 );
 
 it.effect(
-  "a window opened while the last one's closing put pages to sleep keeps the pages not yet asleep",
+  "a window opened while the last one's closing put pages to sleep keeps the pages not yet asleep, and the one closing closes whole",
   () =>
     Effect.gen(function* () {
       const r = yield* browserRig;
       const first = yield* r.tab("https://a.test/");
       const second = yield* r.tab("https://b.test/");
+      const firstPage = yield* handle(r, first);
       const held = yield* holdClosing(r, first);
-      const closed = yield* Effect.forkChild(r.browser.present("w0", false));
+      yield* r.browser.present("w0", false);
+      yield* TestClock.adjust(LEFT_MS);
       yield* held.reached;
       yield* r.browser.present("w1", true);
       yield* held.release;
-      yield* Fiber.join(closed);
+      yield* through(Effect.sleep("1 second"));
+      expect(r.core.closed).toEqual([firstPage]);
       expect((yield* r.browser.need(second)).page.state).toBe("open");
     }),
 );

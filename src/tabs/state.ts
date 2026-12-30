@@ -82,8 +82,12 @@ export interface TabsState {
   readonly agents: ReadonlyMap<string, CallAgent>;
   /** Agents' calls under way in each tab, and when the last one ended. */
   readonly activity: ReadonlyMap<string, { readonly calls: number; readonly ended: number }>;
-  /** Browser's windows that are open, as each says. */
-  readonly windows: readonly string[];
+  /** Browser's windows that are open, as each says: one that shows History
+   * draws no page. */
+  readonly windows: readonly { readonly id: string; readonly draws: boolean }[];
+  /** Whether Browser is open, or was a moment ago (`LEFT_MS`): its unseen
+   * pages sleep only while it isn't. */
+  readonly open: boolean;
   /** Each tab's recording, by the tab's id: the one place one is kept. */
   readonly recordings: ReadonlyMap<string, Recording>;
   /** The last tab the person's page opened in front, for the window showing that page. */
@@ -93,6 +97,9 @@ export interface TabsState {
   /** The last right-click in a page, for the window showing its tab. */
   readonly menu?: PageMenu & { readonly tab: string; readonly n: number };
 }
+
+/** How many of Browser's open windows draw pages. */
+export const drawing = (state: TabsState) => state.windows.filter((each) => each.draws).length;
 
 export const tabOf = (state: TabsState, id: string) => state.tabs.find((tab) => tab.id === id);
 
@@ -244,7 +251,7 @@ export function viewOf(
     downloads: stored.downloads,
     choices: stored.choices,
     grants: run.grants,
-    windows: state.windows.length,
+    windows: drawing(state),
     // Matter's own agent is always a destination, and one outside Matter has no conversation here.
     agents: [...state.agents.values()].flatMap((agent) =>
       agent.kind === "quark" ? [{ id: agent.id, name: agent.name }] : [],

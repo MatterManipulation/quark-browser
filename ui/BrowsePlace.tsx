@@ -58,7 +58,7 @@ import {
 import { cardAway, TabCard } from "./TabCard.js";
 import { TabStrip } from "./TabStrip.js";
 import type { views } from "./views.js";
-import { useWindowId } from "./windows.js";
+import { usePresent } from "./windows.js";
 
 /** What failed, as the window says it. */
 type Problem = ReturnType<typeof problemOf>;
@@ -79,8 +79,6 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   const cancelDownloadCall = useCall(browserService.cancelDownload);
   const closeCall = useCall(browserService.close);
   const controlCall = useCall(browserService.control);
-  const presentCall = useCall(browserService.present);
-  const goneCall = useCall(browserService.present);
   const editCall = useCall(browserService.edit);
   const editNoteCall = useCall(browserService.editNote);
   const exitFullscreenCall = useCall(browserService.exitFullscreen);
@@ -155,8 +153,6 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
     ),
   );
 
-  const place = { id: useWindowId() };
-
   // Whether the page of the tab in front shows in this window (Matter's word):
   // what happens in a page is this window's to act on only then.
   const [here, setHere] = useState(false);
@@ -173,26 +169,8 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   useHeard(view?.opened, front?.id, here, ({ to }) => navigate("browse", { tab: to }));
   // As in Chrome, the menu goes with the page it was for.
   useEffect(() => setPageMenu(undefined), [front?.id, front?.visit]);
-  // Browser knows which of its windows are open: with none, an agent's tab
-  // opens one, and the pages nobody plays sound in sleep. Said again to a
-  // Browser started since (`started`), which knows nothing of it.
   const run = view?.started;
-  const said = useRef<string>(undefined);
-  // Only a window that draws pages counts: one away from the computer draws
-  // none, so it says nothing, and an agent's call there still opens one.
-  useEffect(() => {
-    if (!atComputer || !run || presentCall.busy || said.current === run) return;
-    said.current = run;
-    void presentCall.run({ window: place.id, open: true });
-  }, [atComputer, place.id, run, presentCall.busy, presentCall.run]);
-  // A handle of its own lets the closing word pass one still on its way.
-  useEffect(() => {
-    if (!atComputer) return;
-    const window = place.id;
-    return () => {
-      void goneCall.run({ window, open: false });
-    };
-  }, [atComputer, place.id, goneCall.run]);
+  const presentProblem = usePresent(run, true);
   const variables = useMatterVariables();
   // The windows' colour, which pictures of a page with no background of its own are taken over.
   const backdrop = /^#[0-9a-f]{6}$/i.test(variables["--matter-window"] ?? "")
@@ -217,6 +195,14 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
       void exitFullscreenCall.run({ id: was, press: false }).catch(() => undefined);
     inFullscreen.current = fullscreen ? front?.id : undefined;
   }, [front?.id, fullscreen, exitFullscreenCall.run]);
+  // So does leaving every tab, for History.
+  useEffect(
+    () => () => {
+      const id = inFullscreen.current;
+      if (id) void exitFullscreenCall.run({ id, press: false }).catch(() => undefined);
+    },
+    [exitFullscreenCall.run],
+  );
 
   const failed = useCallback((error: unknown) => {
     const problem = problemOf(error);
@@ -607,7 +593,7 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
             cancelDownloadCall.problem,
             closeCall.problem,
             controlCall.problem,
-            presentCall.problem,
+            presentProblem,
             editCall.problem,
             editNoteCall.problem,
             exitFullscreenCall.problem,

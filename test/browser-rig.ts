@@ -144,7 +144,7 @@ export const browserRigWith = (files: Files) =>
     // Up as Matter serves it: its own work under way, its windows given what to draw.
     yield* view(() => true);
     // As a person has it: one of Browser's windows open ("w0").
-    yield* browser.present("w0", true);
+    yield* browser.present("w0", true, true);
     // As Matter has it, a page is shown while a place draws it: here every
     // page while one of Browser's windows is open, and a page a place in
     // another quark draws (a box holding its tab) whatever Browser's windows do.
@@ -166,17 +166,18 @@ export const browserRigWith = (files: Files) =>
         if (!shown) yield* browser.until(tab.id, (each) => pageOf(each)?.shown === false);
       }
     });
-    /** A window opens, or closes, and with the last of them its places go. */
-    const present = (window: string, open: boolean) =>
+    /** A window opens, or closes, and with the last of them its places go. One
+     * that shows History (`draws` false) draws no page. */
+    const present = (window: string, open: boolean, draws = true) =>
       Effect.gen(function* () {
         yield* Ref.update(windows, (all) => {
           const next = new Set(all);
-          if (open) next.add(window);
+          if (open && draws) next.add(window);
           else next.delete(window);
           return next;
         });
         yield* placed;
-        yield* browser.present(window, open);
+        yield* browser.present(window, open, draws);
       });
     return {
       ...stood,
