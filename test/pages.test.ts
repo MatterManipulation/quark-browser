@@ -522,7 +522,7 @@ it.effect(
       const page = yield* r.made();
       const held = yield* holdDirectives(r);
       const acting = yield* Effect.forkChild(r.calling(three, r.pages.act(page, click(), three)));
-      yield* held.started;
+      yield* through(held.started);
       const opening = yield* Effect.forkChild(r.opening(two, "https://b.test/"));
       const waiting = yield* r.card;
       const other = yield* Effect.forkChild(r.opening(one, "https://c.test/"));
