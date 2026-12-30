@@ -128,6 +128,8 @@ export interface Read {
 
 /** The longest line an answer holds: a longer one goes on in the next. */
 export const LINE_CHARS = 500;
+/** More than a link's `[words](e12)` ever takes: an outline cuts its words to 200. */
+const LINK_CHARS = 300;
 
 /** Lines no longer than LINE_CHARS, a longer one cut into several, so a
  * page of `budget` characters always holds whole lines. A cut falls at the
@@ -150,7 +152,10 @@ const pieces = (lines: readonly string[]) =>
  * within it (a stop, its closing quotes, brackets and footnote markers, then
  * a space), else its last space; never inside a link's `[words](e12)`. */
 function cutAt(line: string): number {
-  const links = [...line.matchAll(/\[[^\]]*\]\(e\d+\)/g)].map((match) => [
+  // Only as far as a link begun within it may end: to look through all the
+  // rest at every cut takes seconds on a long line, and holds all of Browser.
+  const near = line.slice(0, LINE_CHARS + LINK_CHARS);
+  const links = [...near.matchAll(/\[[^\]]*\]\(e\d+\)/g)].map((match) => [
     match.index,
     match.index + match[0].length,
   ]);
