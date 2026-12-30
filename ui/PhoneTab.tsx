@@ -25,6 +25,7 @@ import { errorPage, waitsThere } from "./format.js";
 import { Favicon } from "./icons.js";
 import { OverPageContext } from "./over.js";
 import { pageLines } from "./PhoneRow.js";
+import { SiteMark } from "./SiteMark.js";
 import { type TabAct, useTabActs } from "./tab-acts.js";
 import "./phone.css";
 
@@ -147,6 +148,7 @@ export function PhoneTab({
                   // The notes beside it are keyed by the tab alone.
                   key={`picture ${tab.id}`}
                   tab={tab}
+                  where={where}
                   drawn={watching.kind === "ready" && watching.value}
                 />
                 <Acts
@@ -236,8 +238,9 @@ export function standing(
 
 /** The page as its computer draws it now, taken again as the page moves on or
  * an agent acts in it. With none of Browser's windows open there it is the
- * last one taken here, or none. */
-function Picture({ tab, drawn: placed }: { tab: TabView; drawn: boolean }) {
+ * last one taken here, or its site's mark, which says so where the page is
+ * open but Matter can't picture it: Browser's window there is put away. */
+function Picture({ tab, where, drawn: placed }: { tab: TabView; where: string; drawn: boolean }) {
   const drawn = placed && !tab.loadFailed && tab.state.state === "ready";
   const picture = useRead(browserService.picture, drawn ? { id: tab.id } : undefined);
   const { again } = picture;
@@ -253,7 +256,16 @@ function Picture({ tab, drawn: placed }: { tab: TabView; drawn: boolean }) {
   const taken = picture.kind === "ready" ? picture.value.png : undefined;
   if (taken && taken !== last?.png) setLast({ png: taken, visit: tab.visit });
   // Another page's picture stays only while this one's is on its way.
-  if (!last || (last.visit !== tab.visit && picture.kind === "failed")) return null;
+  if (!last || (last.visit !== tab.visit && picture.kind === "failed")) {
+    // A page's own dialog holds it too, and is asked here itself.
+    const away = picture.kind === "failed" && picture.problem.code === "WEB_FAILED" && !tab.dialog;
+    return (
+      <div className="browser-phone-unpictured">
+        <SiteMark tab={tab} />
+        {away && <p>Browser isn't on screen on {where}.</p>}
+      </div>
+    );
+  }
   return (
     <img
       className="browser-phone-picture"

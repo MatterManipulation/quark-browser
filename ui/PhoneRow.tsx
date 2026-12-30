@@ -1,4 +1,4 @@
-// A tab in a phone's list: the page's icon, its title, and under it its
+// A tab in a phone's list: its site's mark, its title, and under it its
 // address, or who works in it, or that it waits for the person. A finger held
 // on it opens what can be done to it, as the rows of its own page do.
 import type { QuarkClient } from "@matter/sdk/window";
@@ -6,8 +6,9 @@ import { ActionMenu, ProblemNotice, useActionMenu } from "@matter/ui";
 import { shownAddress, titleOf } from "../src/addresses.js";
 import { describedTab } from "../src/described.js";
 import type { TabView } from "../src/view.js";
-import { AgentMark, Favicon } from "./icons.js";
+import { AgentMark } from "./icons.js";
 import { RecordingMark } from "./Recording.js";
+import { SiteMark } from "./SiteMark.js";
 import { useTabActs } from "./tab-acts.js";
 
 /** A page's two lines in a phone's rows: its title, and its address where the
@@ -51,7 +52,7 @@ export function PhoneRow({
         aria-current={front ? "page" : undefined}
         onClick={onPick}
       >
-        <Favicon src={tab.icon} />
+        <SiteMark tab={tab} />
         <span className="browser-phone-words">
           <span className="browser-phone-name">{title}</span>
           {line && (

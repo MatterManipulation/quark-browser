@@ -2,7 +2,7 @@
   "id": "browser",
   "title": "Browser",
   "version": "0.5.2",
-  "kit": "2026.12.30.02",
+  "kit": "2026.12.30.03",
   "description": "Open a page with your agent and point to the part you mean.",
   "window": {
     "width": 1100,

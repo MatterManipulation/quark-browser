@@ -200,3 +200,18 @@ export function tabSite(url: string): string {
   const parsed = parsedUrl(url);
   return parsed?.hostname ? parsed.hostname.replace(/^www\./, "") : "";
 }
+
+/** A site as one letter and one of the theme's six hues: the first letter or
+ * digit of its host, coloured by it (FNV-1a). An address with no name of its
+ * own (`127.0.0.1:5173`, `localhost:3000`) has its page's title's letter, and
+ * its port's part in the colour, so two servers on one computer differ. */
+export function siteLetter(url: string, title: string): { letter: string; hue: number } {
+  const parsed = parsedUrl(url);
+  const nameless =
+    !parsed?.hostname || parsed.hostname === "localhost" || /^\[|^[\d.]+$/.test(parsed.hostname);
+  const of = nameless ? (parsed?.host ?? url) : tabSite(url);
+  const [letter = ""] = /[\p{L}\p{N}]/u.exec(nameless ? titleOf(title, url) : of) ?? [];
+  let hash = 0x811c9dc5;
+  for (const char of of) hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 0x01000193);
+  return { letter: letter.toUpperCase(), hue: ((hash >>> 0) % 6) + 1 };
+}

@@ -50,7 +50,11 @@ const agents: Partial<TabView> = {
 };
 const button = (name: string) =>
   [...document.querySelectorAll("button")].find((each) =>
-    (each.getAttribute("aria-label") ?? each.textContent)?.startsWith(name),
+    // A row's words, past its mark, which is no part of its name.
+    (
+      each.getAttribute("aria-label") ??
+      (each.querySelector(".browser-phone-words") ?? each).textContent
+    )?.startsWith(name),
   );
 const press = (name: string) => act(async () => button(name)?.click());
 const rows = () =>
@@ -115,6 +119,35 @@ test("a phone's list says of each tab its title and address, who works in it, or
   expect(more.flat().map(({ label }) => label)).toEqual(["Show history", "Browser settings"]);
 });
 
+test("a phone's list leads each tab with its site: its icon once it is there, else a letter in the site's colour, a plus for a new tab", async () => {
+  const studio = computer("studio", [
+    tabOf({ id: "aa", icon: "https://shop.test/icon.png" }),
+    tabOf({ id: "bb", url: "https://www.shop.test/orders", title: "Orders" }),
+    tabOf({ id: "cc", url: "http://127.0.0.1:5173/", title: "Vite app" }),
+    tabOf({ id: "dd", url: "http://127.0.0.1:5174/", title: "Vite docs" }),
+    tabOf({ id: "ee", url: "about:blank", title: "" }),
+  ]);
+  await draw([studio], list(studio));
+  const marks = () =>
+    [...document.querySelectorAll<HTMLElement>("nav .browser-site-mark")].map((mark) => [
+      mark.textContent,
+      mark.dataset.hue,
+    ]);
+  const [shop, orders, app, docs, blank] = marks();
+  // Its icon stands in for the letter only once it has loaded.
+  expect(shop?.[0]).toBe("S");
+  expect(orders).toEqual(shop);
+  expect(app?.[0]).toBe("V");
+  expect(docs?.[0]).toBe("V");
+  expect(app?.[1]).not.toBe(docs?.[1]);
+  expect(blank).toEqual(["", undefined]);
+  const icon = document.querySelector<HTMLImageElement>("nav .browser-site-mark img");
+  await act(async () => icon?.dispatchEvent(new Event("load")));
+  expect(marks()[0]).toEqual(["", undefined]);
+  await act(async () => icon?.dispatchEvent(new Event("error")));
+  expect(marks()[0]).toEqual(shop);
+});
+
 test("a phone's list leaves out a computer with no tab open", async () => {
   const studio = computer("studio", [tabOf()]);
   await draw([studio, computer("tower", [])], list(studio));
@@ -160,7 +193,7 @@ test("an address only its own computer can open isn't offered to the phone's bro
   expect(document.body.textContent).toContain("Only studio can open this address");
 });
 
-test("a tab's page on a phone shows its picture while its computer can take one, and nothing in its place otherwise", async () => {
+test("a tab's page on a phone shows its picture while its computer can take one, else its site's mark, and says when Browser isn't on screen there", async () => {
   const shown = computer("studio", [tabOf({ handle: "h1" })]);
   shown.run.on(browserService.picture, () => ({ png: "aGk=" }));
   shown.run.set(browserService.watch, true, { id: "babcdef01" });
@@ -176,6 +209,26 @@ test("a tab's page on a phone shows its picture while its computer can take one,
   await draw([asleep], page(asleep));
   expect(document.querySelector("img")).toBeNull();
   expect(asleep.run.callsOf(browserService.picture)).toEqual([]);
+  expect(document.querySelector(".browser-phone-unpictured")?.textContent).toBe("S");
+  await act(async () => root?.unmount());
+  root = undefined;
+  // Its window is put away there: Matter's picture of the page times out.
+  const covered = computer("studio", [tabOf({ handle: "h1" })], 1);
+  covered.run.fail(browserService.picture, {
+    code: "WEB_FAILED",
+    message: "The page's picture didn't come in time.",
+  });
+  covered.run.set(browserService.watch, true, { id: "babcdef01" });
+  await draw([covered], page(covered));
+  expect(document.querySelector(".browser-phone-unpictured")?.textContent).toBe(
+    "SBrowser isn't on screen on studio.",
+  );
+});
+
+test("a tab's page on a phone never says a page is open that waits for Browser to open there", async () => {
+  const studio = computer("studio", [tabOf({ handle: "h1", state: { state: "loading" } })]);
+  await draw([studio], <BrowsePlace params={{ tab: "babcdef01" }} client={testClient()} />);
+  expect(document.body.textContent).toContain("Loads once Browser is open on studio.");
 });
 
 test("the next tab's page on a phone has its own picture alone, once the one before closed", async () => {

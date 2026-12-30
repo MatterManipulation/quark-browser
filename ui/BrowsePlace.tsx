@@ -138,8 +138,9 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
 
   // Away, with none of Browser's windows on its computer drawing pages, a page
   // on its way loads nowhere until one opens there: nothing spins for it, and
-  // its place says so. An agent's call opens that window itself.
-  const waitsThere = !atComputer && view?.ready === true && view.windows === 0;
+  // its place says so. An agent's call opens that window itself. A phone's
+  // page draws no spinner, and says it from the tab as it is.
+  const waitsThere = !atComputer && !phone && view?.ready === true && view.windows === 0;
   const waiting = new Set(
     waitsThere ? (view?.tabs ?? []).filter(isLoading).map((tab) => tab.id) : [],
   );
