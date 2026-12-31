@@ -20,6 +20,7 @@ import {
   heldBack,
   insertText,
   exitFullscreen as leaveFullscreen,
+  letGo,
   perform,
   pictureInPicture,
   pollQuiet,
@@ -37,12 +38,13 @@ import {
   FieldChanged,
   NoDialog,
   NotFileField,
+  PageChanged,
   TargetDisabled,
 } from "../failures.js";
 import type { PageEdit } from "../model.js";
 import { filesNamed, type Reviewed, unchanged } from "../uploads.js";
 import type { Change } from "./authority.js";
-import { type At, agentChanges, agentReads, ownChanges, ownReads } from "./enter.js";
+import { type At, agentChanges, agentReads, found, ownChanges, ownReads } from "./enter.js";
 import { change, type Inner, ownLink, readScale } from "./inner.js";
 import type {
   AgentActor,
@@ -55,7 +57,7 @@ import type {
   WebPageDialog,
 } from "./model.js";
 import { stopped } from "./navigating.js";
-import { type Happening, type PageRecord, type Surface, until } from "./surface.js";
+import { coming, type Happening, type PageRecord, type Surface, until } from "./surface.js";
 
 /** How an action's effect settles:
  * - `fastMs`: initial quiet window for synchronous actions (`select`, `type`
@@ -92,7 +94,8 @@ const initialQuietMs = (action: WebAction | undefined): number => {
 
 const hasNewFetch = (mirror: Mirror, prior: ReadonlySet<string>) => {
   for (const [id, req] of mirror.requests) {
-    if (!prior.has(id) && (req.type === "XHR" || req.type === "Fetch")) return true;
+    if (!prior.has(id) && !req.answered && (req.type === "XHR" || req.type === "Fetch"))
+      return true;
   }
   return false;
 };
@@ -198,11 +201,12 @@ const waitQuiet = (
   netCursor: number,
   initialMs: number,
   started: (r: PageRecord) => boolean,
+  begunAt: number,
 ) =>
   Effect.gen(function* () {
     if (!record.core) return { kind: "failed" as const };
     const link = ownLink(inner, surface, record.core.revision);
-    const watched = yield* watchQuiet(link).pipe(
+    const watched = yield* watchQuiet(link, (yield* Clock.currentTimeMillis) - begunAt).pipe(
       Effect.as(true),
       Effect.catch(() => Effect.succeed(false)),
     );
@@ -262,22 +266,51 @@ const waitQuiet = (
         Effect.catch(() => Effect.succeed(undefined)),
       );
       if (!sample) return { kind: "failed" as const };
-      if (sample.done) return { kind: "quiet" as const, done: true };
+      // Where the page goes on changing by itself, more may come of the action too.
+      if (sample.done) return { kind: "quiet" as const, done: !sample.steady };
       if (t >= deadline) break;
       if (sample.active) needMs = SETTLE.quietMs;
       sleepMs = Math.max(25, Math.ceil(needMs - sample.idle));
     }
 
-    const cur = yield* now(surface);
-    if (!cur.dialog && cur.core?.document === record.core.document)
-      yield* pollQuiet(link, -1).pipe(Effect.ignore);
+    // The watcher stays: what still changes then is known as the page's own by the next action.
     return { kind: "quiet" as const, done: false };
   });
+
+/** Whether a page that just loaded, as `loaded` has it, went quiet. */
+const drawn = (inner: Inner, surface: Surface, loaded: PageRecord, begunAt: number) =>
+  Effect.gen(function* () {
+    const { cursor } = (yield* Ref.get(surface.mirror)).network;
+    const after = yield* waitQuiet(
+      inner,
+      surface,
+      loaded,
+      new Set(),
+      cursor,
+      SETTLE.quietMs,
+      (record) => record.blocked !== undefined,
+      begunAt,
+    );
+    return after.kind === "quiet" && after.done;
+  });
+
+/** Waits as after an action for a page that loaded with next to nothing on it
+ * to draw, where what it asked for is still on its way: whether it had to. */
+export const drawing = (inner: Inner, handle: WebHandle, actor: AgentActor) =>
+  agentReads(inner, handle, actor, ({ surface, record, link }) =>
+    Effect.gen(function* () {
+      if (!hasNewFetch(yield* Ref.get(surface.mirror), new Set())) return false;
+      const begunAt = yield* Clock.currentTimeMillis;
+      yield* Effect.raceFirst(drawn(inner, surface, record, begunAt), link.dialogOpened);
+      return true;
+    }).pipe(Effect.catchTag("DialogOpened", () => Effect.succeed(true))),
+  );
 
 /** After an action: watches DOM quiet and action-triggered XHR/Fetch on the
  * backend clock while racing against navigation or directive blocks; if a
  * navigation starts, waits for the load and then a quiet DOM on the new
- * document, within a cap. */
+ * document, within a cap. A page already read as it is while it loads
+ * (`usable`) isn't waited for. */
 const settle = (
   inner: Inner,
   surface: Surface,
@@ -285,10 +318,11 @@ const settle = (
   priorRequests: ReadonlySet<string>,
   netCursor: number,
   initialMs: number,
+  begunAt: number,
 ) =>
   Effect.gen(function* () {
     const started = (record: PageRecord) =>
-      record.facts.loading || record.core?.document !== beforeDoc || record.blocked !== undefined;
+      coming(record.facts) || record.core?.document !== beforeDoc || record.blocked !== undefined;
     const initial = yield* now(surface);
     if (initial.blocked !== undefined) return true;
     if (!started(initial)) {
@@ -300,6 +334,7 @@ const settle = (
         netCursor,
         initialMs,
         started,
+        begunAt,
       );
       if (first.kind === "quiet") return first.done;
       if (first.kind === "failed") {
@@ -309,21 +344,11 @@ const settle = (
       }
     }
     if ((yield* now(surface)).blocked !== undefined) return true;
-    const loaded = yield* until(surface, (record) => !record.facts.loading).pipe(
+    const loaded = yield* until(surface, (record) => !coming(record.facts)).pipe(
       Effect.timeoutOption(SETTLE.capMs),
     );
     if (Option.isNone(loaded) || !loaded.value.core) return false;
-    const postLoadCursor = (yield* Ref.get(surface.mirror)).network.cursor;
-    const after = yield* waitQuiet(
-      inner,
-      surface,
-      loaded.value,
-      new Set(),
-      postLoadCursor,
-      SETTLE.quietMs,
-      (record) => record.blocked !== undefined,
-    );
-    return after.kind === "quiet" && after.done;
+    return yield* drawn(inner, surface, loaded.value, begunAt);
   });
 
 /** Errors the page logged after `cursor`, as an action says them. */
@@ -422,6 +447,7 @@ const witnessed = <E, R>(
       const { blocked: _blocked, ...rest } = record;
       return Option.some(rest);
     });
+    const begunAt = yield* Clock.currentTimeMillis;
     yield* go;
     const settled = yield* settle(
       inner,
@@ -430,6 +456,7 @@ const witnessed = <E, R>(
       priorRequests,
       netCursor,
       initialMs,
+      begunAt,
     );
     const after = yield* did(
       inner,
@@ -469,11 +496,28 @@ const acted = (inner: Inner, at: At, action: WebAction) =>
     } satisfies WebActed;
   });
 
+/** `work` on the page as `at` found it, then what it held there let go,
+ * however it ended. That is sent by itself, once no dialog holds the page
+ * and again when the page moved on (the person's own click, taking it), so
+ * nothing waits on it and nothing takes it back: Matter takes nothing more
+ * from Browser while it waits for a command taken back to end. */
+const lettingGo = <A, E, R>(inner: Inner, at: At, work: Effect.Effect<A, E, R>) =>
+  Effect.ensuring(
+    work,
+    until(at.surface, ({ dialog }) => dialog === undefined).pipe(
+      Effect.andThen(found(inner, at.surface)),
+      Effect.flatMap(({ link }) => letGo(link, at.link.objects)),
+      Effect.retry({ while: (failure) => failure instanceof PageChanged }),
+      Effect.ignore,
+      Effect.forkDetach({ startImmediately: true }),
+    ),
+  );
+
 /** `work` on the page as `at` found it. The page's own dialog, open already
  * or whenever it opens, is its answer: it holds the page's scripts, so
  * aiming, acting and reading what came of it would all wait on it. */
-const unlessDialog = <E, R>(at: At, work: Effect.Effect<WebActed, E, R>) =>
-  work.pipe(
+const unlessDialog = <E, R>(inner: Inner, at: At, work: Effect.Effect<WebActed, E, R>) =>
+  lettingGo(inner, at, work).pipe(
     Effect.raceFirst(at.link.dialogOpened),
     Effect.catchTag("DialogOpened", () => heldByDialog(at.surface)),
   );
@@ -486,7 +530,7 @@ export const act = (
   rows: Change["rows"] = [],
 ) =>
   agentChanges(inner, handle, actor, { what: ACTED[action.kind], rows }, (at) =>
-    Effect.scoped(unlessDialog(at, acted(inner, at, action))),
+    Effect.scoped(unlessDialog(inner, at, acted(inner, at, action))),
   );
 
 /**
@@ -505,7 +549,9 @@ export const upload = (
   rows: Change["rows"] = [],
 ) =>
   Effect.gen(function* () {
-    const asked = yield* agentReads(inner, handle, actor, ({ link }) => fileField(link, node));
+    const asked = yield* agentReads(inner, handle, actor, (at) =>
+      lettingGo(inner, at, fileField(at.link, node)),
+    );
     if (!asked) return yield* new NotFileField();
     if (asked.disabled) return yield* new TargetDisabled();
     if (files.length > 1 && !asked.multiple)
@@ -515,6 +561,7 @@ export const upload = (
     return yield* agentChanges(inner, handle, actor, intent, (at) =>
       Effect.scoped(
         unlessDialog(
+          inner,
           at,
           witnessed(
             inner,
@@ -569,11 +616,15 @@ export const evaluate = (
   actor: AgentActor,
   rows: Change["rows"] = [],
 ) =>
-  agentChanges(inner, handle, actor, { what: "run a script", rows }, ({ link, surface, record }) =>
-    runScript(link, script, SCRIPT_MS, endScript(inner, surface, record.core?.document)).pipe(
+  agentChanges(inner, handle, actor, { what: "run a script", rows }, (at) =>
+    lettingGo(
+      inner,
+      at,
+      runScript(at.link, script, SCRIPT_MS, endScript(inner, at.surface, at.record.core?.document)),
+    ).pipe(
       Effect.map((value): Evaluated => ({ value })),
       Effect.raceFirst(
-        until(surface, ({ dialog }) => dialog !== undefined).pipe(
+        until(at.surface, ({ dialog }) => dialog !== undefined).pipe(
           Effect.flatMap(({ dialog }) =>
             dialog ? Effect.succeed<Evaluated>({ dialog }) : Effect.never,
           ),

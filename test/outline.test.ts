@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import { blocksOf } from "../src/devtools/dom.js";
 import { type AxNode, type Box, type Line, type NodeFacts, outlineOf } from "../src/outline.js";
-import { pageText } from "../src/reading.js";
+import { changes, firstView, found, pageText, wholeTree } from "../src/reading.js";
 import { refs as pageRefs } from "./outlines.js";
 
 const node = (nodeId: string, role: string, name: string, more: Partial<AxNode> = {}): AxNode => ({
@@ -160,6 +160,76 @@ test("what the page's DOM says of its nodes: a hidden one is gone, a field's val
     'slider "Volume" = "4" @70',
     'clickable "Clickable span" @300',
     'button "Inner" @410',
+  ]);
+});
+
+test("a board and a card that take clicks are each one to act on, and so is what they hold that takes them too", () => {
+  const box = (id: string, parentId: string, dom: number, childIds: string[]) =>
+    node(id, "generic", "", { parentId, backendDOMNodeId: dom, childIds });
+  const tree: AxNode[] = [
+    node("1", "RootWebArea", "Board", { childIds: ["2"] }),
+    box("2", "1", 10, ["3", "4"]),
+    // A card with a star of its own.
+    box("3", "2", 20, ["31", "32"]),
+    node("31", "StaticText", "Fix the pump", { parentId: "3" }),
+    box("32", "3", 21, ["33"]),
+    node("33", "StaticText", "★", { parentId: "32" }),
+    // A card wrapped twice, holding a box with no words.
+    box("4", "2", 30, ["41"]),
+    box("41", "4", 31, ["42", "43"]),
+    box("42", "41", 32, []),
+    node("43", "StaticText", "Paint the hull", { parentId: "41" }),
+  ];
+  const { lines } = outlineOf(tree, {
+    maxChars: 10_000,
+    factsOf: () => ({ clickable: true }),
+  });
+  expect(written(lines)).toEqual([
+    'clickable "Fix the pump ★ Paint the hull" @10',
+    '  clickable "Fix the pump ★" @20',
+    '    clickable "★" @21',
+    '  clickable "Paint the hull" @31',
+  ]);
+});
+
+test("a picture's card is one to act on beside the button on it", () => {
+  const tree: AxNode[] = [
+    node("1", "RootWebArea", "Photos", { childIds: ["2"] }),
+    node("2", "generic", "", { parentId: "1", backendDOMNodeId: 11, childIds: ["3", "4"] }),
+    node("3", "img", "Sunset over the harbour", { parentId: "2", backendDOMNodeId: 12 }),
+    node("4", "generic", "", { parentId: "2", backendDOMNodeId: 21, childIds: ["5"] }),
+    node("5", "StaticText", "♥", { parentId: "4" }),
+  ];
+  const { lines } = outlineOf(tree, {
+    maxChars: 10_000,
+    factsOf: (id) => (id % 10 === 1 ? { clickable: true } : {}),
+  });
+  expect(written(lines)).toEqual([
+    'clickable "♥" @11',
+    '  img "Sunset over the harbour"',
+    '  clickable "♥" @21',
+  ]);
+});
+
+test("what takes clicks inside a heading or a region of the same name is one to act on", () => {
+  const tree: AxNode[] = [
+    node("1", "RootWebArea", "Page", { childIds: ["2", "3"] }),
+    node("2", "heading", "Details", { parentId: "1", backendDOMNodeId: 10, childIds: ["21"] }),
+    node("21", "generic", "", { parentId: "2", backendDOMNodeId: 11, childIds: ["22"] }),
+    node("22", "StaticText", "Details", { parentId: "21" }),
+    node("3", "region", "Refresh", { parentId: "1", backendDOMNodeId: 20, childIds: ["31"] }),
+    node("31", "generic", "", { parentId: "3", backendDOMNodeId: 21, childIds: ["32"] }),
+    node("32", "StaticText", "Refresh", { parentId: "31" }),
+  ];
+  const { lines } = outlineOf(tree, {
+    maxChars: 10_000,
+    factsOf: (id) => (id % 10 === 1 ? { clickable: true } : {}),
+  });
+  expect(written(lines)).toEqual([
+    'heading "Details"',
+    '  clickable "Details" @11',
+    'region "Refresh"',
+    '  clickable "Refresh" @21',
   ]);
 });
 
@@ -458,4 +528,179 @@ test("a docs page reads as written: a code block line by line with its indents, 
     "def factorial(n):",
     "    return n * factorial(n-1)",
   ]);
+});
+
+/** A price table as Chromium describes it: a row of column headers, one of
+ * them holding a button that sorts, and a row led by its own header. */
+const priceTable = (sales = "€23,418.65"): AxNode[] => [
+  node("1", "RootWebArea", "Sales", { childIds: ["2"] }),
+  node("2", "table", "", { parentId: "1", childIds: ["3", "4"], backendDOMNodeId: 2 }),
+  node("3", "row", "", { parentId: "2", childIds: ["5", "6"], backendDOMNodeId: 3 }),
+  node("5", "columnheader", "Region", { parentId: "3", childIds: ["51"], backendDOMNodeId: 5 }),
+  node("51", "StaticText", "Region", { parentId: "5", backendDOMNodeId: 51 }),
+  node("6", "columnheader", "Sales in euros", {
+    parentId: "3",
+    childIds: ["61", "62"],
+    backendDOMNodeId: 6,
+  }),
+  node("61", "button", "Sales", { parentId: "6", childIds: ["63"], backendDOMNodeId: 61 }),
+  node("63", "StaticText", "Sales", { parentId: "61", backendDOMNodeId: 63 }),
+  node("62", "StaticText", " in euros", { parentId: "6", backendDOMNodeId: 62 }),
+  node("4", "row", "", { parentId: "2", childIds: ["7", "8"], backendDOMNodeId: 4 }),
+  node("7", "rowheader", "North", { parentId: "4", childIds: ["71"], backendDOMNodeId: 7 }),
+  node("71", "StaticText", "North", { parentId: "7", backendDOMNodeId: 71 }),
+  node("8", "cell", sales, { parentId: "4", childIds: ["81"], backendDOMNodeId: 8 }),
+  node("81", "StaticText", sales, { parentId: "8", backendDOMNodeId: 81 }),
+];
+
+test("a table's headers read as their words, in page order, like its cells: in the first view, the text and what changed; a button in one is said once, by its ref", () => {
+  const { lines } = outlineOf(priceTable(), { maxChars: 10_000 });
+  const refs = pageRefs().page("p");
+  expect(firstView(lines, refs, 4_000).lines).toEqual([
+    "Region",
+    'e1 button "Sales"',
+    "in euros",
+    "North",
+    "€23,418.65",
+  ]);
+  expect(refs.node("e1")).toBe(61);
+  expect(pageText(lines, refs, 0, 4_000).lines).toEqual([
+    "Region",
+    "in euros",
+    "North",
+    "€23,418.65",
+  ]);
+  expect(changes([], lines, refs, 4_000).lines).toEqual(
+    expect.arrayContaining(["+ Region", "+ North"]),
+  );
+  // The whole tree says which words are headers.
+  expect(wholeTree(lines, refs, 0, 4_000).lines).toEqual([
+    'columnheader "Region"',
+    'e1 button "Sales"',
+    "in euros",
+    'rowheader "North"',
+    "€23,418.65",
+  ]);
+});
+
+test("a header named only by its label or title is read everywhere, find gives it a ref, an empty one says nothing, and a long one is whole", () => {
+  const long = "Share of all the people asked, in every region, ".repeat(6).trim();
+  const header = (id: string, name: string, words?: string): AxNode[] => [
+    node(id, "columnheader", name, {
+      parentId: "1",
+      backendDOMNodeId: Number(id),
+      childIds: words ? [`${id}1`] : [],
+    }),
+    ...(words ? [node(`${id}1`, "StaticText", words, { parentId: id })] : []),
+  ];
+  const tree = [
+    node("1", "row", "", { childIds: ["2", "3", "4", "5"], backendDOMNodeId: 1 }),
+    ...header("2", ""),
+    ...header("3", "Status"),
+    ...header("4", "Price in euros", "€"),
+    ...header("5", long, long),
+  ];
+  const { lines } = outlineOf(tree, { maxChars: 10_000 });
+  const refs = pageRefs().page("p");
+  const words = ["Status", "Price in euros", long];
+  expect(firstView(lines, refs, 4_000).lines).toEqual(words);
+  expect(pageText(lines, refs, 0, 4_000).lines).toEqual(words);
+  expect(changes([], lines, refs, 4_000).lines.slice(0, 2)).toEqual([
+    "+ Status",
+    "+ Price in euros",
+  ]);
+  expect(wholeTree(lines, refs, 0, 4_000).lines[0]).toBe('columnheader "Status"');
+  expect(found(lines, refs, "status", 0, 4_000).lines).toEqual(["e1 Status"]);
+  expect(refs.node("e1")).toBe(3);
+});
+
+test("a header's words are said once in every read, however it holds them: an abbreviation, lines of its own, a heading", () => {
+  const holding = (name: string, children: AxNode[]): AxNode[] => [
+    node("1", "columnheader", name, { childIds: ["2"], backendDOMNodeId: 1 }),
+    ...children,
+  ];
+  const headers: [string, AxNode[]][] = [
+    [
+      "Pld",
+      [
+        node("2", "Abbr", "Played", { parentId: "1", childIds: ["3"], backendDOMNodeId: 2 }),
+        node("3", "StaticText", "Pld", { parentId: "2" }),
+      ],
+    ],
+    [
+      "Total Cost",
+      [node("2", "StaticText", "Total\nCost", { parentId: "1", backendDOMNodeId: 2 })],
+    ],
+    [
+      "Plan",
+      [
+        node("2", "heading", "Plan", { parentId: "1", childIds: ["3"], backendDOMNodeId: 2 }),
+        node("3", "StaticText", "Plan", { parentId: "2" }),
+      ],
+    ],
+    ["Flag", [node("2", "image", "Flag", { parentId: "1", backendDOMNodeId: 2 })]],
+  ];
+  for (const [name, children] of headers) {
+    const { lines } = outlineOf(holding(name, children), {
+      maxChars: 1_000,
+      factsOf: (id) => (name === "Total Cost" && id === 2 ? { pre: true } : undefined),
+    });
+    const refs = pageRefs().page("p");
+    expect(firstView(lines, refs, 4_000).lines).toEqual([name]);
+    expect(pageText(lines, refs, 0, 4_000).lines).toEqual([name]);
+    expect(changes([], lines, refs, 4_000).lines).toEqual([`+ ${name}`]);
+    expect(wholeTree(lines, refs, 0, 4_000).lines).toEqual([`columnheader "${name}"`]);
+    expect(found(lines, refs, name, 0, 4_000).lines).toEqual([`e1 ${name}`]);
+  }
+});
+
+test("a header to act on that also holds a button gives both their refs", () => {
+  const tree: AxNode[] = [
+    node("1", "columnheader", "Owner Sort", {
+      childIds: ["2", "3"],
+      backendDOMNodeId: 1,
+      properties: [{ name: "focusable", value: { value: true } }],
+    }),
+    node("2", "StaticText", "Owner ", { parentId: "1", backendDOMNodeId: 2 }),
+    node("3", "button", "Sort", { parentId: "1", childIds: ["4"], backendDOMNodeId: 3 }),
+    node("4", "StaticText", "Sort", { parentId: "3" }),
+  ];
+  const { lines } = outlineOf(tree, { maxChars: 1_000 });
+  expect(firstView(lines, pageRefs().page("p"), 4_000).lines).toEqual([
+    'e1 columnheader "Owner Sort"',
+    'e2 button "Sort"',
+  ]);
+});
+
+test("words in a header that take clicks are said once, by their ref", () => {
+  const sorted: AxNode[] = [
+    node("1", "columnheader", "Price", { childIds: ["2"], backendDOMNodeId: 1 }),
+    node("2", "generic", "", { parentId: "1", childIds: ["3"], backendDOMNodeId: 2 }),
+    node("3", "StaticText", "Price", { parentId: "2" }),
+  ];
+  const { lines } = outlineOf(sorted, {
+    maxChars: 1_000,
+    factsOf: (id) => (id === 2 ? { clickable: true } : undefined),
+  });
+  expect(firstView(lines, pageRefs().page("p"), 4_000).lines).toEqual(['e1 clickable "Price"']);
+});
+
+test("a header that is itself one to act on (a grid's, a sorted column's) keeps its ref, and its words are said once", () => {
+  const { lines } = outlineOf(
+    priceTable().map((each) =>
+      each.nodeId === "5"
+        ? { ...each, properties: [{ name: "focusable", value: { value: true } }] }
+        : each,
+    ),
+    { maxChars: 10_000 },
+  );
+  const refs = pageRefs().page("p");
+  const read = firstView(lines, refs, 4_000).lines;
+  expect(read.filter((line) => line.includes("Region"))).toEqual(['e1 columnheader "Region"']);
+  expect(refs.node("e1")).toBe(5);
+  // The text has its words; what changed names it once.
+  expect(pageText(lines, refs, 0, 4_000).lines[0]).toBe("Region");
+  expect(
+    changes([], lines, refs, 4_000).lines.filter((line) => line.includes("Region")),
+  ).toHaveLength(1);
 });

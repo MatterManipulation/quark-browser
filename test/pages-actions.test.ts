@@ -35,6 +35,117 @@ const onRelease = (r: Rig, then: (handle: string) => void) => {
 };
 
 it.effect(
+  "a press waits for the page to take the pointer's move, but not for a tab behind to draw: it goes after it, and has it taken",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.opened(own);
+      const taken: string[] = [];
+      let drawn = yield* Deferred.make<void>();
+      let soon = true;
+      r.core.knobs.after = ({ method, params }) =>
+        Effect.gen(function* () {
+          if (method !== "Input.dispatchMouseEvent") return;
+          if (params.type === "mousePressed") yield* Deferred.succeed(drawn, undefined);
+          else if (params.type === "mouseMoved" && !params.buttons)
+            yield* soon ? Effect.sleep(20) : Deferred.await(drawn);
+          taken.push(String(params.type));
+        });
+      yield* through(acting(r, handle, click()));
+      expect(taken).toEqual(["mouseMoved", "mousePressed", "mouseReleased"]);
+      // Behind another tab it draws once a second: only a press has it answer sooner.
+      soon = false;
+      const { x, y } = { x: 10, y: 10 };
+      for (const action of [
+        click(),
+        { kind: "type", node: FIELD, text: "hi" },
+        { kind: "drag", from: { node: BUTTON }, to: { at: { x, y } } },
+      ] satisfies WebAction[]) {
+        drawn = yield* Deferred.make<void>();
+        const before = r.core.inputs().length;
+        yield* through(acting(r, handle, action));
+        const sent = r.core.inputs().slice(before);
+        expect(sent.map((each) => each.params.type).slice(0, 2)).toEqual([
+          "mouseMoved",
+          "mousePressed",
+        ]);
+      }
+    }),
+);
+
+it.effect(
+  "input the page hasn't answered is never taken back: not when a press fails, the person takes the page, or a dialog opens",
+  () =>
+    Effect.gen(function* () {
+      const dialog = {
+        method: "Page.javascriptDialogOpening",
+        params: { type: "alert", message: "Wait" },
+      };
+      for (const [ends, unanswered] of [
+        ["press fails", "mouseMoved"],
+        ["person takes it", "mouseMoved"],
+        ["dialog opens", "mouseMoved"],
+        ["dialog opens", "mousePressed"],
+      ] as const) {
+        const r = yield* rig;
+        const handle = yield* r.opened(own);
+        const waits = yield* Deferred.make<void>();
+        let takenBack = false;
+        r.core.knobs.instead = ({ method, params }) => {
+          if (method !== "Input.dispatchMouseEvent") return undefined;
+          if (params.type === unanswered) {
+            if (ends === "dialog opens") {
+              r.core.emit({ type: "cdp", handle, ...dialog });
+              Deferred.doneUnsafe(waits, Effect.void);
+            }
+            return Effect.never.pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  takenBack = true;
+                }),
+              ),
+            );
+          }
+          if (params.type !== "mousePressed") return undefined;
+          return Deferred.succeed(waits, undefined).pipe(
+            Effect.andThen(ends === "press fails" ? chromiumRefused("No press") : Effect.never),
+          );
+        };
+        const acting$ = yield* Effect.forkChild(Effect.exit(acting(r, handle, click())));
+        yield* through(Deferred.await(waits));
+        if (ends === "person takes it") yield* r.pages.control(handle, "take");
+        const { _tag } = yield* through(Fiber.join(acting$));
+        const said = `${ends}, ${unanswered}`;
+        expect(_tag, said).toBe(ends === "dialog opens" ? "Success" : "Failure");
+        expect(takenBack, said).toBe(false);
+      }
+    }),
+);
+
+it.effect(
+  "a move that fails stops the press after it, but once the press went only where that landed counts",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.opened(own);
+      const inputs = () => r.core.inputs().map((each) => each.params.type);
+      let answers: Effect.Effect<never, WebFailed> = chromiumRefused("No move");
+      r.core.knobs.instead = ({ method, params }) =>
+        method === "Input.dispatchMouseEvent" && params.type === "mouseMoved" ? answers : undefined;
+      expect(yield* through(codeOf(acting(r, handle, click())))).toBe("WEB_FAILED");
+      expect(inputs()).toEqual(["mouseMoved"]);
+      // It fails only after the press landed, or never answers at all.
+      for (const late of [Effect.sleep(80).pipe(Effect.andThen(answers)), Effect.never]) {
+        answers = late;
+        r.core.knobs.lands = () => BUTTON;
+        yield* through(acting(r, handle, click()));
+        r.core.knobs.lands = () => FIELD;
+        expect(yield* through(codeOf(acting(r, handle, click())))).toBe("WEB_LANDED_ELSEWHERE");
+      }
+    }),
+);
+
+it.effect(
   "a key aimed at an element goes to it: Browser focuses it first, and sends no press",
   () =>
     Effect.gen(function* () {
@@ -576,5 +687,25 @@ it.effect(
       // Past the 1 s network cap (+ 120 ms quiet grace), settles cleanly even though stream stays open.
       yield* TestClock.adjust("700 millis");
       expect(yield* Fiber.join(acting$)).toMatchObject({ settled: true });
+    }),
+);
+
+it.effect(
+  "the page is told how long ago the action began, so what it started isn't taken for the page's own",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.opened(own);
+      r.core.knobs.after = ({ method, params }) =>
+        method === "Input.dispatchMouseEvent" && params.type === "mouseReleased"
+          ? Effect.sleep("2 seconds")
+          : Effect.void;
+      yield* through(acting(r, handle, click()));
+      const watch = r.core.sent.find((each) =>
+        String(each.params.expression).includes("MutationObserver"),
+      );
+      expect(
+        Number(/\((\d+)\)$/.exec(String(watch?.params.expression))?.[1]),
+      ).toBeGreaterThanOrEqual(2_000);
     }),
 );

@@ -1,6 +1,7 @@
 // What Browser does on a page: each step aimed and checked right before it
 // goes, done as real input the page sees.
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { forInput, fromLayoutViewport, inDocument, middleOf } from "../drawn.js";
 import {
   BadInput,
@@ -23,6 +24,7 @@ import type { EditAction } from "../model.js";
 import type { Box } from "../outline.js";
 import type { Point, WebAction, WebWait } from "../pages/model.js";
 import {
+  CONTENT_QUIET,
   COVERING,
   EDIT,
   EDIT_WORDS,
@@ -37,6 +39,7 @@ import {
   PREPARE_ACT,
   SELECT_VALUES,
   SELECT_WORD,
+  STOP_LANDING,
   VALUE_FORMS,
   WAIT_FOR,
   WATCH_QUIET,
@@ -63,7 +66,7 @@ import {
   type Viewport,
   viewport,
 } from "./link.js";
-import { describe } from "./reads.js";
+import { describe, isFirst } from "./reads.js";
 
 /** The element the page draws at a point of its view, as DevTools' hit
  * test finds it in its document (`src/drawn.ts`). */
@@ -129,6 +132,7 @@ const checkTarget = Effect.fn(function* (
     checks.disabled === true,
     checks.picksFile === true,
     checks.judging ?? null,
+    link.objects,
   ]);
   if (verdict === "covered" && hit !== undefined && over) {
     const by = yield* coveredBy(link, hit, over);
@@ -289,17 +293,20 @@ export interface QuietSample {
   readonly done: boolean;
   readonly idle: number;
   readonly active: boolean;
+  /** The page still changes by itself, which is not waited for. */
+  readonly steady: boolean;
 }
 
-/** Starts watching DOM mutations and scroll in Browser's isolated world. */
-export const watchQuiet = (link: Link) =>
+/** Starts watching DOM mutations and scroll in Browser's isolated world, for
+ * an action begun `ago` ms ago. */
+export const watchQuiet = (link: Link, ago: number) =>
   isolated(link).pipe(
-    Effect.flatMap((contextId) => evaluate(link, `(${WATCH_QUIET})()`, { contextId })),
+    Effect.flatMap((contextId) => evaluate(link, `(${WATCH_QUIET})(${ago})`, { contextId })),
     Effect.asVoid,
   );
 
-/** Polls the quiet watcher installed by `watchQuiet`; disconnects it once
- * `idle >= (active ? activeNeedMs : needMs)` (or unconditionally when `needMs < 0`). */
+/** Polls the quiet watcher started by `watchQuiet`: done once
+ * `idle >= (active ? activeNeedMs : needMs)`. */
 export const pollQuiet = (link: Link, needMs: number, activeNeedMs = needMs) =>
   isolated(link).pipe(
     Effect.flatMap((contextId) =>
@@ -308,9 +315,21 @@ export const pollQuiet = (link: Link, needMs: number, activeNeedMs = needMs) =>
     Effect.map(
       (sample): QuietSample =>
         sample && typeof sample.done === "boolean" && typeof sample.idle === "number"
-          ? { done: sample.done, idle: sample.idle, active: sample.active === true }
-          : { done: needMs >= 0, idle: Math.max(0, needMs), active: false },
+          ? {
+              done: sample.done,
+              idle: sample.idle,
+              active: sample.active === true,
+              steady: sample.steady === true,
+            }
+          : { done: true, idle: needMs, active: false, steady: false },
     ),
+  );
+
+/** Whether the page's content has stayed as it was since last asked: false the first time. */
+export const contentQuiet = (link: Link) =>
+  isolated(link).pipe(
+    Effect.flatMap((contextId) => evaluate<boolean>(link, `(${CONTENT_QUIET})()`, { contextId })),
+    Effect.map((quiet) => quiet === true),
   );
 
 /** Waits in the page, without polling, for its text to show or go, up to `ms`. */
@@ -324,14 +343,19 @@ export const waitText = Effect.fn(function* (link: Link, until: WebWait, ms: num
 });
 
 /** One input event, answered once the page took it, or refused as a dialog
- * it opened holds the page. */
+ * it opened holds the page. It is never taken back, whoever stops waiting: a
+ * page may answer late or never, and Matter takes nothing more from Browser,
+ * for any page, until a command taken back ends. */
 const input = Effect.fn(function* (
   link: Link,
   method: "Input.dispatchMouseEvent" | "Input.dispatchKeyEvent",
   params: object,
 ) {
   if ((yield* link.mirror).dialog) return yield* new DialogOpened();
-  yield* Effect.raceFirst(link.send(method, params), link.dialogOpened);
+  const sent = yield* link
+    .send(method, params)
+    .pipe(Effect.exit, Effect.forkDetach({ startImmediately: true }));
+  yield* Effect.raceFirst(Effect.flatten(Fiber.join(sent)), link.dialogOpened);
 });
 
 /** A mouse event at a point of the page's view, where its input takes it
@@ -394,10 +418,36 @@ const reaching = <A, E, R>(link: Link, aimed: Aimed, mouseInput: Effect.Effect<A
       });
 };
 
+/** Lets the page free the objects an operation resolved (`Link.objects`), and
+ * ends its landing watch, by the same name. */
+export const letGo = Effect.fn(function* (link: Link, objects: string) {
+  yield* link.send("Runtime.releaseObjectGroup", { objectGroup: objects });
+  const { world } = yield* link.mirror;
+  if (world !== undefined)
+    yield* evaluate(link, `(${STOP_LANDING})("${objects}")`, { contextId: world });
+});
+
 const press = Effect.fn(function* (link: Link, at: Point, extra: Record<string, unknown> = {}) {
   yield* mouse(link, "mousePressed", at, { button: "left", clickCount: 1, ...extra });
   yield* mouse(link, "mouseReleased", at, { button: "left", clickCount: 1, ...extra });
 });
+
+/** How long the page has to answer the pointer's move before the press after
+ * it goes: one in sight does at its next frame, with a turn for what it does
+ * of the hover. A tab behind draws about once a second, and answers a move
+ * only then, unless a press comes, which has it take both, in order. */
+const MOVE_MS = 50;
+
+/** The pointer moved to `at`, then `presses`, which the page hears after it. A
+ * move that fails in that time stops them; once they went, it is where they
+ * landed that counts. */
+const movedThen = <A, E, R>(
+  link: Link,
+  at: Point,
+  presses: Effect.Effect<A, E, R>,
+  extra: Record<string, unknown> = {},
+) =>
+  mouse(link, "mouseMoved", at, extra).pipe(Effect.timeoutOption(MOVE_MS), Effect.andThen(presses));
 
 /** A key, down and up, where the keyboard is. */
 export const key = Effect.fn(function* (link: Link, name: string, modifiers: number) {
@@ -472,7 +522,7 @@ const type = Effect.fn(function* (
   aimed: Aimed,
 ) {
   const at = aimed.at;
-  yield* reaching(link, aimed, mouse(link, "mouseMoved", at).pipe(Effect.andThen(press(link, at))));
+  yield* reaching(link, aimed, movedThen(link, at, press(link, at)));
   const typed = yield* call<string>(
     link,
     aimed.target ?? (yield* objectOf(link, action.node)),
@@ -514,8 +564,8 @@ const drag = Effect.fn(function* (
   to: Point,
   point: (at: Point) => Effect.Effect<void>,
 ) {
-  yield* mouse(link, "mouseMoved", from);
-  yield* mouse(link, "mousePressed", from, { button: "left", clickCount: 1 });
+  const down = mouse(link, "mousePressed", from, { button: "left", clickCount: 1 });
+  yield* movedThen(link, from, down);
   for (let step = 1; step <= DRAG_STEPS; step += 1) {
     const at = {
       x: from.x + ((to.x - from.x) * step) / DRAG_STEPS,
@@ -555,13 +605,15 @@ export const perform = Effect.fn(function* (
       return yield* reaching(
         link,
         aimed,
-        Effect.gen(function* () {
-          yield* mouse(link, "mouseMoved", aimed.at, { modifiers });
-          for (let click = 1; click <= (action.count ?? 1); click += 1) {
-            yield* mouse(link, "mousePressed", aimed.at, { button, clickCount: click, modifiers });
-            yield* mouse(link, "mouseReleased", aimed.at, { button, clickCount: click, modifiers });
-          }
-        }),
+        movedThen(
+          link,
+          aimed.at,
+          Effect.gen(function* () {
+            for (let click = 1; click <= (action.count ?? 1); click += 1)
+              yield* press(link, aimed.at, { button, clickCount: click, modifiers });
+          }),
+          { modifiers },
+        ),
       );
     }
     case "hover":
@@ -629,16 +681,17 @@ export const goTo = (link: Link, url: string) =>
 
 export const stopLoading = (link: Link) => Effect.asVoid(link.send("Page.stopLoading"));
 
-/** Goes one page back or forward in the page's history: false when there is none there. */
+/** Goes one page back or forward in the page's history, and answers its
+ * address: none when there is no page there. */
 export const goBy = Effect.fn(function* (link: Link, by: -1 | 1) {
   const { currentIndex, entries } = yield* link.send<{
     currentIndex: number;
-    entries: { id: number }[];
+    entries: { id: number; url: string }[];
   }>("Page.getNavigationHistory");
-  const entry = entries[currentIndex + by];
-  if (!entry) return false;
+  const entry = by < 0 && isFirst(currentIndex, entries) ? undefined : entries[currentIndex + by];
+  if (!entry) return undefined;
   yield* link.send("Page.navigateToHistoryEntry", { entryId: entry.id });
-  return true;
+  return entry.url;
 });
 
 /** Puts `text` where the page's caret is, in place of what is chosen there. */

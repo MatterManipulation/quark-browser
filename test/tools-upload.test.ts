@@ -58,16 +58,15 @@ const cardFor = <A, E>(r: BrowserRig, uploading: Fiber.Fiber<A, E>) =>
 const upload = (r: BrowserRig, actor: AgentActor, tab: string, paths: string[]) =>
   r.calling(actor, r.tools.upload({ tab, ref: "e1", files: paths }));
 
-/** Browser's own file fields still held in the page: each made for an attach
- * and not let go since. */
+/** The groups of objects still held in the page: Browser's own file field is
+ * one of its attach's, as what it was made on is (Chromium's rule). */
 const heldOwn = (r: BrowserRig) => {
-  const made = r.core.sent.filter((each) => each.method === "DOM.setFileInputFiles").length;
-  const freed = r.core.sent.filter(
-    (each) =>
-      each.method === "Runtime.releaseObject" &&
-      (each.params as { objectId?: string }).objectId === "own",
-  ).length;
-  return made - freed;
+  const held = new Set<unknown>();
+  for (const { method, params } of r.core.sent) {
+    if (method === "DOM.resolveNode") held.add(params.objectGroup);
+    if (method === "Runtime.releaseObjectGroup") held.delete(params.objectGroup);
+  }
+  return held.size;
 };
 
 it.effect(
@@ -99,10 +98,65 @@ it.effect(
         // Browser's own field, which held the file for the move, is let go.
         expect(heldOwn(r)).toBe(0);
         expect(said).not.toContain(CONTENT);
+        // The page shows nothing new: what was attached is the whole answer.
+        expect(said).toBe('Attached report.pdf to "Sign in" (snapshot s2).');
         expect((yield* r.browser.tab(tab)).log.at(-1)?.text).toBe(
           "Uploaded report.pdf to “Sign in”",
         );
       }
+    }),
+);
+
+it.effect(
+  "the answer names every file and the field, each cut short, and then what changed on the page",
+  () =>
+    Effect.gen(function* () {
+      const { folder, report } = yield* files;
+      const long = join(folder, `${"scan ".repeat(45)}.pdf`);
+      writeFileSync(long, CONTENT);
+      const r = yield* browserRig;
+      const actor = agent("own");
+      const { tab, page } = yield* withField(r, actor);
+      const field = { field: HIDDEN, multiple: true };
+      page.fileFields = { [BUTTON]: field, [HIDDEN]: field };
+      // The page writes what it was given, as an upload widget does.
+      r.core.knobs.after = ({ params }) =>
+        Effect.sync(() => {
+          if (String(params.functionDeclaration).includes("own.files")) page.clicked.push(BUTTON);
+        });
+      const uploading = yield* Effect.forkChild(through(upload(r, actor, tab, [report, long])));
+      yield* r.answer(yield* cardFor(r, uploading), "confirmed");
+      const said = (yield* Fiber.join(uploading)).split("\n");
+      expect(said[0]).toBe(
+        `Attached report.pdf, ${"scan ".repeat(45).slice(0, 199)}… to "Sign in".`,
+      );
+      expect(said[1]).toMatch(/^Changed since s1 \(now snapshot s\d+\):$/);
+      expect(said).toContain('~ e1 button "Sign out"');
+    }),
+);
+
+it.effect(
+  "a dialog the page opens as it is given a file is the answer: nothing says the file arrived",
+  () =>
+    Effect.gen(function* () {
+      const { report } = yield* files;
+      const r = yield* browserRig;
+      const actor = agent("own");
+      const { tab, handle } = yield* withField(r, actor);
+      r.core.knobs.sending = ({ method }) => {
+        if (method === "DOM.setFileInputFiles")
+          r.core.emit({
+            type: "cdp",
+            handle,
+            method: "Page.javascriptDialogOpening",
+            params: { type: "alert", message: "Stay signed in?" },
+          });
+      };
+      const uploading = yield* Effect.forkChild(through(upload(r, actor, tab, [report])));
+      yield* r.answer(yield* cardFor(r, uploading), "confirmed");
+      expect(yield* Fiber.join(uploading)).toBe(
+        'An alert dialog opened: "Stay signed in?". Answer it with dialog.',
+      );
     }),
 );
 

@@ -33,13 +33,16 @@ export const PAST: Record<ActInput["action"], string> = {
 /** How far a scroll goes, in the page's pixels. */
 const SCROLL_STEP = 600;
 
-/** A dialog waiting, said as an agent's next step. */
+/** What the tab waits on: a dialog, said as an agent's next step, or a page
+ * that goes on loading. */
 export const waiting = (view: TabView): string[] =>
   view.dialog
     ? [
         `${an(view.dialog.kind)} dialog waits: "${clip(view.dialog.message, 300)}". Answer it with dialog.`,
       ]
-    : [];
+    : view.state.state === "loading"
+      ? ["The page is still loading: more may come."]
+      : [];
 
 /** A dialog's kind with its article: "An alert", "A confirm". */
 export const an = (kind: string) => `${/^[aeiou]/.test(kind) ? "An" : "A"} ${kind}`;
