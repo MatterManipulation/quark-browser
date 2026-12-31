@@ -211,14 +211,26 @@ export function fakeCore() {
     // state, which a page that loads again no longer says crashed.
     const { crashed: _crashed, ...was } = page.state;
     page.state = { ...was, document, revision: `r${++revisions}` };
+    const says = (method: string, params = {}) => emit({ type: "cdp", handle, method, params });
+    // DevTools' own word comes another way than Matter's, and may come first.
+    says("Page.frameNavigated", { frame: { id: "main", url } });
     emit({ type: "navigation", handle, phase: "commit", url, document });
     emit({ type: "state", state: structuredClone(page.state) });
     // Its script sends it on to another site before it has loaded, which
     // goes only where the directives let it.
     if (url.endsWith("/later")) return wander(handle, knobs.redirectsTo);
-    // A page that never finishes loading.
+    // A page whose document never comes whole: a stream.
     if (url.endsWith("/slow")) return;
-    emit({ type: "cdp", handle, method: "Page.loadEventFired", params: {} });
+    // Its connection dropped midway: it stops, with no load event.
+    if (url.endsWith("/dropped")) return says("Page.frameStoppedLoading", { frameId: "main" });
+    says("Page.domContentEventFired");
+    // A frame of its own stops, and a picture of its never answers.
+    if (url.endsWith("/picture")) {
+      says("Network.requestWillBeSent", { requestId: "picture", type: "Image", request: { url } });
+      return says("Page.frameStoppedLoading", { frameId: "inner" });
+    }
+    says("Page.loadEventFired");
+    says("Page.frameStoppedLoading", { frameId: "main" });
   };
   const load = (handle: WebHandle, url: string) => {
     const page = need(handle);
@@ -308,6 +320,16 @@ export function fakeCore() {
     emit({ type: "navigation", handle, phase: "start", url });
     // A page that never comes: nothing commits.
     if (url.endsWith("/never")) return { frameId: "main" };
+    // Its server answers with no page (204): the one shown stays.
+    if (url.endsWith("/nothing")) {
+      emit({
+        type: "cdp",
+        handle,
+        method: "Page.frameStoppedLoading",
+        params: { frameId: "main" },
+      });
+      return { frameId: "main", errorText: "net::ERR_ABORTED" };
+    }
     // Its server sends it on to another site, which goes only where the directives let it.
     if (url.endsWith("/moved")) wander(handle, knobs.redirectsTo);
     else load(handle, url);
@@ -492,6 +514,7 @@ export function fakeCore() {
         return { backendNodeId: nodeAt({ x: Number(params.x), y: Number(params.y) }) };
       case "Runtime.evaluate": {
         const expression = String(params.expression);
+        if (expression.includes("browser.content")) return { result: { value: true } };
         if (expression.includes("browser.quiet"))
           return {
             result: {

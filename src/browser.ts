@@ -20,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { merge } from "./changes.js";
 import { logged } from "./failures.js";
 import { Grants } from "./grants.js";
 import { History } from "./history.js";
@@ -49,6 +50,7 @@ import {
 } from "./tabs/state.js";
 import { makeTabs } from "./tabs/tabs.js";
 import { makeWindows } from "./tabs/windows.js";
+import type { BrowserView } from "./view.js";
 
 /** The tabs a restart brings back, asleep: a new, empty one isn't kept. */
 const savedOf = (state: TabsState): SavedTab[] =>
@@ -273,9 +275,9 @@ const saveTabs = (core: Core) =>
   );
 
 /** What windows draw follows from the tabs, the stored files and the answers:
- * each view is built from the latest of each, never read again after, so a
- * view is published once for each change of what it follows (a burst of
- * changes taken together is one), and never again for one already drawn. */
+ * each view is built from the latest of each, once for each change of one of
+ * them, those of a burst too. Windows are sent only what differs from the
+ * view before, and nothing where nothing does. */
 const publishView = (
   core: Core,
   view: QuarkState<typeof browserService.view>,
@@ -297,11 +299,16 @@ const publishView = (
     ).pipe(
       Stream.runForEach(([state, { profiles }, choices, { downloads }, answered]) =>
         Clock.currentTimeMillis.pipe(
-          Effect.flatMap((now) =>
-            view.set(
-              viewOf(state, { profiles, downloads, choices }, { started, grants: answered, now }),
-            ),
-          ),
+          Effect.flatMap((now) => {
+            const next = viewOf(
+              state,
+              { profiles, downloads, choices },
+              { started, grants: answered, now },
+            );
+            return Effect.flatMap(view.get, (was) =>
+              view.change((draft) => merge<BrowserView>(draft, was, next)),
+            );
+          }),
         ),
       ),
       Effect.forkScoped,

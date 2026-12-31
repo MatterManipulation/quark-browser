@@ -1,6 +1,7 @@
 // What Browser does on a page: each step aimed and checked right before it
 // goes, done as real input the page sees.
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { forInput, fromLayoutViewport, inDocument, middleOf } from "../drawn.js";
 import {
   BadInput,
@@ -23,6 +24,7 @@ import type { EditAction } from "../model.js";
 import type { Box } from "../outline.js";
 import type { Point, WebAction, WebWait } from "../pages/model.js";
 import {
+  CONTENT_QUIET,
   COVERING,
   EDIT,
   EDIT_WORDS,
@@ -281,6 +283,13 @@ export const pollQuiet = (link: Link, needMs: number, activeNeedMs = needMs) =>
     ),
   );
 
+/** Whether the page's content has stayed as it was since last asked: false the first time. */
+export const contentQuiet = (link: Link) =>
+  isolated(link).pipe(
+    Effect.flatMap((contextId) => evaluate<boolean>(link, `(${CONTENT_QUIET})()`, { contextId })),
+    Effect.map((quiet) => quiet === true),
+  );
+
 /** Waits in the page, without polling, for its text to show or go, up to `ms`. */
 export const waitText = Effect.fn(function* (link: Link, until: WebWait, ms: number) {
   const contextId = yield* isolated(link);
@@ -292,14 +301,19 @@ export const waitText = Effect.fn(function* (link: Link, until: WebWait, ms: num
 });
 
 /** One input event, answered once the page took it, or refused as a dialog
- * it opened holds the page. */
+ * it opened holds the page. It is never taken back, whoever stops waiting: a
+ * page may answer late or never, and Matter takes nothing more from Browser,
+ * for any page, until a command taken back ends. */
 const input = Effect.fn(function* (
   link: Link,
   method: "Input.dispatchMouseEvent" | "Input.dispatchKeyEvent",
   params: object,
 ) {
   if ((yield* link.mirror).dialog) return yield* new DialogOpened();
-  yield* Effect.raceFirst(link.send(method, params), link.dialogOpened);
+  const sent = yield* link
+    .send(method, params)
+    .pipe(Effect.exit, Effect.forkDetach({ startImmediately: true }));
+  yield* Effect.raceFirst(Effect.flatten(Fiber.join(sent)), link.dialogOpened);
 });
 
 /** A mouse event at a point of the page's view, where its input takes it
@@ -366,6 +380,23 @@ const press = Effect.fn(function* (link: Link, at: Point, extra: Record<string, 
   yield* mouse(link, "mousePressed", at, { button: "left", clickCount: 1, ...extra });
   yield* mouse(link, "mouseReleased", at, { button: "left", clickCount: 1, ...extra });
 });
+
+/** How long the page has to answer the pointer's move before the press after
+ * it goes: one in sight does at its next frame, with a turn for what it does
+ * of the hover. A tab behind draws about once a second, and answers a move
+ * only then, unless a press comes, which has it take both, in order. */
+const MOVE_MS = 50;
+
+/** The pointer moved to `at`, then `presses`, which the page hears after it. A
+ * move that fails in that time stops them; once they went, it is where they
+ * landed that counts. */
+const movedThen = <A, E, R>(
+  link: Link,
+  at: Point,
+  presses: Effect.Effect<A, E, R>,
+  extra: Record<string, unknown> = {},
+) =>
+  mouse(link, "mouseMoved", at, extra).pipe(Effect.timeoutOption(MOVE_MS), Effect.andThen(presses));
 
 /** A key, down and up, where the keyboard is. */
 export const key = Effect.fn(function* (link: Link, name: string, modifiers: number) {
@@ -440,7 +471,7 @@ const type = Effect.fn(function* (
   aimed: Aimed,
 ) {
   const at = aimed.at;
-  yield* reaching(link, aimed, mouse(link, "mouseMoved", at).pipe(Effect.andThen(press(link, at))));
+  yield* reaching(link, aimed, movedThen(link, at, press(link, at)));
   const typed = yield* call<string>(
     link,
     aimed.target ?? (yield* objectOf(link, action.node)),
@@ -482,8 +513,8 @@ const drag = Effect.fn(function* (
   to: Point,
   point: (at: Point) => Effect.Effect<void>,
 ) {
-  yield* mouse(link, "mouseMoved", from);
-  yield* mouse(link, "mousePressed", from, { button: "left", clickCount: 1 });
+  const down = mouse(link, "mousePressed", from, { button: "left", clickCount: 1 });
+  yield* movedThen(link, from, down);
   for (let step = 1; step <= DRAG_STEPS; step += 1) {
     const at = {
       x: from.x + ((to.x - from.x) * step) / DRAG_STEPS,
@@ -523,13 +554,15 @@ export const perform = Effect.fn(function* (
       return yield* reaching(
         link,
         aimed,
-        Effect.gen(function* () {
-          yield* mouse(link, "mouseMoved", aimed.at, { modifiers });
-          for (let click = 1; click <= (action.count ?? 1); click += 1) {
-            yield* mouse(link, "mousePressed", aimed.at, { button, clickCount: click, modifiers });
-            yield* mouse(link, "mouseReleased", aimed.at, { button, clickCount: click, modifiers });
-          }
-        }),
+        movedThen(
+          link,
+          aimed.at,
+          Effect.gen(function* () {
+            for (let click = 1; click <= (action.count ?? 1); click += 1)
+              yield* press(link, aimed.at, { button, clickCount: click, modifiers });
+          }),
+          { modifiers },
+        ),
       );
     }
     case "hover":
