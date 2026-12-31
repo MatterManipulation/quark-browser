@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // A tab of another computer's Browser whose address is that computer's own
 // localhost: the person's own view of that page, here (`LoopbackView`), beside
-// what the toolbar, the agent's bar and the keys then say and do. Where no
+// what the toolbar, the lines over it and the keys then say and do. Where no
 // view can be drawn (a phone, any other address) the card stays.
 
 import { testClient, testLoopback, testPeers } from "@matter/testing";
@@ -116,7 +116,7 @@ const button = (name: string) =>
     (each) => (each.getAttribute("aria-label") ?? each.textContent?.trim()) === name,
   );
 const lines = () =>
-  [...container.querySelectorAll(".browser-agentbar")].map((each) => each.textContent);
+  [...container.querySelectorAll(".browser-view-line")].map((each) => each.textContent);
 const press = (name: string) => act(async () => button(name)?.click());
 const address = () =>
   container.querySelector<HTMLInputElement>("[aria-label='Address and search']");
@@ -226,7 +226,9 @@ test("a view of an agent's tab says once, in a line, that the agent's tab is its
   expect(lines()).toEqual(["This view and the agent's tab on tower don't move each other."]);
   await windowOn([agents({ agentAt: "acting" })]);
   expect(lines()).toHaveLength(1);
-  expect(lines()[0]).toContain("is working in its own tab on tower");
+  expect(
+    button("Matter's agent is working in its own tab on tower. Show what it did"),
+  ).toBeDefined();
   expect(button("Take over")).toBeDefined();
   act(() => root.unmount());
   root = createRoot(container);
@@ -440,7 +442,7 @@ test("an agent's tab the person took over is theirs to move: its address, Back a
   expect(acts(calls())).toEqual(["history"]);
 });
 
-test("what a tab waits on there is said in a line, with Take over where an agent drives it", async () => {
+test("what a tab waits on there is said in a line, Take over beside the address where an agent drives it", async () => {
   const permission = {
     kind: "permission",
     permissions: ["camera"],
@@ -453,8 +455,6 @@ test("what a tab waits on there is said in a line, with Take over where an agent
   );
   await press("Take over");
   expect(acts(calls())).toEqual(["control"]);
-  // While it acts its bar offers Take over: once is enough.
-  await windowOn([agents({ permission, agentAt: "acting" })]);
   expect(
     [...container.querySelectorAll("button")].filter((each) => each.textContent === "Take over"),
   ).toHaveLength(1);
