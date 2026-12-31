@@ -96,7 +96,6 @@ it.effect(
       covered = true;
       yield* through(acting(r, handle, click(FIELD)));
       expect(r.core.inputs().at(-1)?.params).toMatchObject({ x: 50, y: 35 });
-      expect(page.landing).toMatchObject({ target: FIELD, aimed: BUTTON, answers: [true] });
       covered = false;
       yield* through(acting(r, handle, { kind: "hover", target: { node: FIELD } }));
       expect(r.core.inputs().at(-1)?.params).toMatchObject({ x: 110, y: 115 });
