@@ -610,7 +610,7 @@ it.effect(
       yield* r.until(tab, ({ page }) => page.state === "asleep");
       const drawn = yield* Deferred.make<void>();
       const phone = yield* Effect.forkChild(
-        r.browser.watched(tab, Deferred.succeed(drawn, undefined)),
+        r.browser.watched(tab, (is) => (is ? Deferred.succeed(drawn, undefined) : Effect.void)),
       );
       yield* Effect.yieldNow;
       // No window is there to draw it: it wakes nothing and opens none.
@@ -637,7 +637,7 @@ it.effect(
       const tab = yield* r.tab("https://a.test/");
       const drawn = yield* Queue.unbounded<void>();
       const phone = yield* Effect.forkChild(
-        r.browser.watched(tab, Effect.asVoid(Queue.offer(drawn, undefined))),
+        r.browser.watched(tab, (is) => (is ? Queue.offer(drawn, undefined) : Effect.void)),
       );
       yield* Queue.take(drawn);
       for (const window of ["w0", "w1"]) {
@@ -657,6 +657,29 @@ it.effect(
 );
 
 it.effect(
+  "a phone is told its tab isn't drawn as the last window closes, also of one that goes on to another page meanwhile",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* browserRig;
+      const tab = yield* r.tab("https://a.test/");
+      const says = yield* Queue.unbounded<boolean>();
+      const phone = yield* Effect.forkChild(r.browser.watched(tab, (is) => Queue.offer(says, is)));
+      expect(yield* Queue.take(says)).toBe(true);
+      yield* r.browser.present("w0", false);
+      yield* TestClock.adjust(LEFT_MS);
+      yield* r.until(tab, ({ page }) => page.state === "asleep");
+      // The person types another address on the phone: its page is made with no window.
+      yield* r.browser.go(tab, "https://b.test/", PERSON);
+      expect((yield* r.browser.need(tab)).page.state).toBe("open");
+      yield* r.browser.present("w1", true);
+      yield* r.until(tab, (each) => pageOf(each)?.shown === true);
+      yield* Effect.yieldNow;
+      expect(yield* Queue.takeAll(says)).toEqual([false, true]);
+      yield* Fiber.interrupt(phone);
+    }),
+);
+
+it.effect(
   "a tab a phone shows that never came to be drawn is drawn once a window is there again",
   () =>
     Effect.gen(function* () {
@@ -668,7 +691,7 @@ it.effect(
       yield* slept;
       const drawn = yield* Deferred.make<void>();
       const phone = yield* Effect.forkChild(
-        r.browser.watched(tab, Deferred.succeed(drawn, undefined)),
+        r.browser.watched(tab, (is) => (is ? Deferred.succeed(drawn, undefined) : Effect.void)),
       );
       // As one that failed: the window gives it no place.
       r.core.knobs.shown = false;

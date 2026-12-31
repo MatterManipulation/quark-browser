@@ -18,9 +18,11 @@ const DRAWN_MS = 2_500;
  * not have drawn yet. */
 export const picture = Effect.fn(function* (core: Core, id: string) {
   const handle = yield* handleFor(core, id);
-  if ((yield* SubscriptionRef.get(core.state)).watched.includes(id))
-    yield* core.pages.framed(handle).pipe(Effect.timeoutOption(DRAWN_MS), Effect.ignore);
-  const { png } = yield* core.pages.picture(handle);
+  const phone = (yield* SubscriptionRef.get(core.state)).watched.includes(id);
+  if (phone) yield* core.pages.framed(handle).pipe(Effect.timeoutOption(DRAWN_MS), Effect.ignore);
+  // Of a page that stayed awake while no window drew it, Chromium refuses the
+  // first one after it has a place again, and only that.
+  const { png } = yield* core.pages.picture(handle).pipe(Effect.retry({ times: phone ? 1 : 0 }));
   return { png };
 });
 

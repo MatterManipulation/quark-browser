@@ -99,10 +99,10 @@ const undrawn = (core: Core, tab: string) =>
   );
 
 /** Has the tab's page drawn out of sight for as long as this runs, as a
- * phone's page shows it, and says `drawn` once it has its place. It wakes each
- * time one of Browser's windows is there again to draw it; with none open it
- * opens none. */
-const watched = <E>(core: Core, tab: string, drawn: Effect.Effect<void, E>) => {
+ * phone's page shows it, and says whether it is: once it has its place, and no
+ * more as the last of Browser's windows closes. It wakes each time one is there
+ * again to draw it; with none open it opens none. */
+const watched = <A, E>(core: Core, tab: string, says: (drawn: boolean) => Effect.Effect<A, E>) => {
   const said = (add: readonly string[]) =>
     SubscriptionRef.update(core.state, (all) => ({
       ...all,
@@ -110,14 +110,13 @@ const watched = <E>(core: Core, tab: string, drawn: Effect.Effect<void, E>) => {
     }));
   const draw = wake(core, tab).pipe(
     Effect.andThen(until(core, tab, (each) => !!pageOf(each)?.shown)),
-    Effect.andThen(drawn),
+    Effect.andThen(says(true)),
   );
   const draws = SubscriptionRef.changes(core.state).pipe(
     Stream.map((all) => drawing(all) > 0),
     Stream.changes,
-    Stream.filter((there) => there),
     // A page that failed is never shown: the next window starts over.
-    Stream.switchMap(() => Stream.fromEffect(draw)),
+    Stream.switchMap((there) => Stream.fromEffect(there ? draw : says(false))),
     Stream.runDrain,
   );
   return Effect.acquireUseRelease(
@@ -166,7 +165,8 @@ export const makeWindows = (core: Core) =>
         present(inner, window, open, draws),
       windowFor: (tab: string) => windowFor(inner, tab),
       undrawn: (tab: string) => undrawn(core, tab),
-      watched: <E>(tab: string, drawn: Effect.Effect<void, E>) => watched(core, tab, drawn),
+      watched: <A, E>(tab: string, says: (drawn: boolean) => Effect.Effect<A, E>) =>
+        watched(core, tab, says),
       pressed: (tab: string, shortcut: Shortcut) => pressed(core, tab, shortcut),
       menu: (tab: string, menu: PageMenu) => contextMenu(core, tab, menu),
       opened: (from: string, tab: string) => opened(core, from, tab),

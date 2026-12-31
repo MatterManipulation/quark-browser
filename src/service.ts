@@ -389,7 +389,7 @@ export const browserService = defineService("tabs", {
   },
   /** Read while a phone's page shows the tab: a window here draws its page
    * out of sight until shortly after, so it loads and can be pictured: true
-   * once it can. */
+   * while it can, which it can't with no window open. */
   watch: { errors: [TabNotFound], input: tab.fields, state: Schema.Boolean },
   /** The tab's `icon` as a `data:` address, for a phone; none when it can't be had. */
   icon: {

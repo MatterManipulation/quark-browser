@@ -722,6 +722,29 @@ test("a picture that comes once its tab moved on never stands for the page after
   );
 });
 
+test("a tab that went to another page while Browser's window was closed is pictured on a phone once one is back, never as the page before", async () => {
+  vi.useFakeTimers();
+  const studio = computer("studio", []);
+  const at = async (visit: number, windows: number, drawn = windows > 0) => {
+    studio.run.on(browserService.picture, () => ({ png: `page${visit}` }));
+    studio.run.set(browserService.watch, drawn, { id: "babcdef01" });
+    const tab = tabOf({ handle: `h${visit}`, visit });
+    await draw([studio], page({ ...studio, view: { ...studio.view, windows, tabs: [tab] } }));
+    await act(async () => vi.advanceTimersByTime(3_000));
+    return (
+      document.querySelector(".browser-phone-picture")?.getAttribute("src") ??
+      document.querySelector(".browser-phone-unpictured")?.textContent
+    );
+  };
+  expect(await at(1, 1)).toBe("data:image/png;base64,page1");
+  // The page it shows still stands as its window closes.
+  expect(await at(1, 0)).toBe("data:image/png;base64,page1");
+  expect(await at(2, 0)).toBe("SBrowser isn't on screen on studio.");
+  // A window is back, and draws it a moment after.
+  expect(await at(2, 1, false)).toBe("S");
+  expect(await at(2, 1)).toBe("data:image/png;base64,page2");
+});
+
 test("a page's prompt on a phone starts empty, whatever was typed in the one before and cancelled", async () => {
   const studio = computer("studio", []);
   studio.run.on(browserService.answerDialog, () => undefined);

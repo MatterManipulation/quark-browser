@@ -136,7 +136,7 @@ const windowService = ({ browser, grants, history }: Parts) => {
     saveDownload: ({ id, path }) => downloads.save(id, path),
     watch: Effect.fn(function* ({ id }) {
       const drawn = yield* State.memory(browserService.watch, false);
-      return { state: drawn, work: browser.watched(id, drawn.set(true)) };
+      return { state: drawn, work: browser.watched(id, drawn.set) };
     }),
     icon: Effect.fn(function* ({ id, icon }) {
       const { handle } = yield* browser.tab(id);

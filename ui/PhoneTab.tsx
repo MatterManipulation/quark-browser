@@ -293,12 +293,14 @@ function Picture({
   const [last, setLast] = useState<{ png: string; visit: number }>();
   const taken = picture.kind === "ready" ? picture.value.png : undefined;
   if (of && taken && taken !== last?.png) setLast({ png: taken, visit: of.visit });
+  // With no window to draw it, none is asked for, so none fails.
+  const undrawn = closed && open && !drawn;
+  if (undrawn && last && last.visit !== tab.visit) setLast(undefined);
   // Another page's picture stays only while this one's is on its way.
   if (!last || (last.visit !== tab.visit && picture.kind === "failed")) {
     // A page's own dialog holds it too, and is asked here itself.
     const untaken = picture.kind === "failed" && !tab.dialog ? picture.problem.code : undefined;
-    // With no window to draw it, none is asked for, so none fails.
-    const away = untaken === "WEB_FAILED" || (closed && open && !drawn);
+    const away = undrawn || untaken === "WEB_FAILED";
     return (
       <div className="browser-phone-unpictured">
         <SiteMark tab={tab} />

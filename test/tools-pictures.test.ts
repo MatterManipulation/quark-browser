@@ -10,6 +10,7 @@ import { WebFailed } from "@matter/sdk";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import { browserRig } from "./browser-rig.js";
 import { agent, codeOf, through } from "./rig.js";
@@ -151,6 +152,37 @@ it.effect(
 );
 
 it.effect(
+  "a phone's picture refused once, as of a page that stayed awake while no window drew it, is taken again; the desk's isn't",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* browserRig;
+      const id = yield* r.tab();
+      const refusals = yield* Ref.make(1);
+      r.knobs.capturing = Ref.getAndUpdate(refusals, (left) => left - 1).pipe(
+        Effect.flatMap((left) =>
+          left > 0
+            ? Effect.fail(
+                new WebFailed({ reason: "WEB_CAPTURE_TIMEOUT", description: "No frame came." }),
+              )
+            : Effect.void,
+        ),
+      );
+      expect(yield* codeOf(r.browser.picture(id))).toBe("WEB_FAILED");
+      const drawn = yield* Deferred.make<void>();
+      const watching = yield* Effect.forkChild(
+        r.browser.watched(id, (is) => (is ? Deferred.succeed(drawn, undefined) : Effect.void)),
+      );
+      yield* Deferred.await(drawn);
+      yield* Ref.set(refusals, 1);
+      expect(yield* r.browser.picture(id)).toEqual({ png: PNG.data });
+      // One Matter goes on refusing, as with its window covered, fails.
+      yield* Ref.set(refusals, 2);
+      expect(yield* codeOf(r.browser.picture(id))).toBe("WEB_FAILED");
+      yield* Fiber.interrupt(watching);
+    }),
+);
+
+it.effect(
   "the person saves a picture of a page where they chose, as Matter takes it; a place that isn't one, or a picture Matter can't take, saves nothing",
   () =>
     Effect.gen(function* () {
@@ -208,7 +240,7 @@ it.effect(
       const id = yield* r.tab();
       const drawn = yield* Deferred.make<void>();
       const watching = yield* Effect.forkChild(
-        r.browser.watched(id, Deferred.succeed(drawn, undefined)),
+        r.browser.watched(id, (is) => (is ? Deferred.succeed(drawn, undefined) : Effect.void)),
       );
       yield* Deferred.await(drawn);
       // A page behind another draws about once a second.
