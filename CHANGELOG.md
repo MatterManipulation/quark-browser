@@ -8,7 +8,8 @@
 - With Browser on more than one computer, the sidebar lists each computer's tabs under its name, with a **+** that opens a new tab there. A computer that can't be reached keeps its tabs listed, dimmed. With one computer the list is as it was.
 - **New tab** is off while the window's computer can't be reached, and says so.
 
-- The working banner goes away two seconds after the last call. Click or type between calls to take over; agent recordings continue when Browser’s window closes.
+- An agent’s click no longer misses because a banner came back and moved the page. Who works in the tab, what it did and **Take over** are beside the address instead of in a line over the page; a tab an agent works in behind yours is marked in the tab list alone.
+- Click or type between calls to take over; agent recordings continue when Browser’s window closes.
 
 - Matter asks once for Browser actions in **Asks before each change**. The card names the site, field and requested input, script or dialog answer. Browser keeps its site cards in **Decides when to ask**, and its card for each action of an agent outside Matter.
 - `upload` is its own tool and always asks on a card naming the site, field and files. `act` no longer takes an upload.
@@ -34,7 +35,6 @@
 - History's profile and notes' conversation choices use Matter's menus and stay inside the window.
 
 - Browser has a compass icon and named toolbar icons. **New tab** sits beside the tab search; History and Sites use the same search field. Tab titles keep their space before site names.
-- Above an agent’s tab, its name keeps its space before the latest activity.
 - Held tabs survive restarts. Previews show the top of the page at the box’s width, with its address, without moving the live page or waking a sleeping tab. Open a pane to use it, with **Open in Browser** to return.
 - Downloads choose an unused file name. Saving a download or recording finishes even if interrupted during the move, then removes its temporary copy.
 - **General** settings lists the default profile, downloads folder and profile actions as rows; **Sites** lists saved site choices in the same format.

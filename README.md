@@ -40,13 +40,13 @@ On a site you are building on this computer, notes also include the component an
 
 ## Watch an agent work
 
-Agent tabs open in the background, marked with the agent's icon. Open one to watch: a coloured edge marks agent control, a pointer shows clicks, and the line under the address bar shows its latest action.
+Agent tabs open in the background, marked with the agent's icon. Open one to watch: a coloured edge marks agent control, a pointer shows clicks, and the agent's name beside the address opens what it did.
 
 ![The Range page in Claude's tab, its form filled in for a Stage II static fire, a coloured edge round the page and Typed into Notes for the range officer under the address bar](screenshots/1-agent-at-work.png)
 
 ## Take over
 
-The working banner goes away two seconds after the last call. Click or type in the page to take over, including between calls. The agent waits until you press **Resume**. Its tabs stay open after it leaves, until you close them.
+Press **Take over** beside the address, or click or type in the page, including between calls. The agent waits until you press **Resume**. Its tabs stay open after it leaves, until you close them.
 
 ![The same form after the person took over: the line says You took over from Claude, the minutes changed to 120, and Resume waits at the right](screenshots/2-take-over.png)
 
