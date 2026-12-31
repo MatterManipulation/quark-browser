@@ -3,6 +3,7 @@
 // changes are told from), and how far `logs` has read. A tab's next document
 // starts a reading of its own, whose refs and snapshot ids are new.
 import type { Line } from "../outline.js";
+import type { WebRead } from "../pages/model.js";
 import { type Naming, noNames } from "../reading.js";
 
 /** Snapshots a tab keeps for `of` a snapshot id. */
@@ -14,10 +15,14 @@ export interface Reading {
   readonly document: string;
   readonly latest?: { readonly id: string; readonly lines: Line[]; readonly scrollY: number };
   /** The reads kept, by snapshot id, oldest first. */
-  readonly reads: ReadonlyMap<string, Line[]>;
+  readonly reads: ReadonlyMap<string, WebRead>;
   /** The read whose first view gave the latest cursor: reading on goes on in
    * its order, which a scroll since would change (what is in view first). */
   readonly viewed?: string;
+  /** The read whose words, whole tree or `find` gave the latest cursor:
+   * reading on goes on in it only while it is the latest, and an action or a
+   * wait since lets go of it. */
+  readonly paging?: string | undefined;
   /** The cursor after the last log entry each kind's `logs` answered. */
   readonly seen: { readonly console: number; readonly network: number };
 }
@@ -40,18 +45,25 @@ export const pageKey = (tab: string, reading: Pick<Reading, "handle" | "document
 export function afterRead(
   reads: Reads,
   tab: string,
-  read: { handle: string; document: string; lines: Line[]; scrollY: number },
+  read: WebRead & { readonly handle: string; readonly document: string; readonly scrollY: number },
   open: ReadonlySet<string>,
 ): [{ id: string; reading: Reading; fresh: boolean }, Reads] {
   const known = reads.readings.get(tab);
   const same = known?.document === read.document && known.handle === read.handle;
   const id = `s${reads.snapshots + 1}`;
+  const { url, lines, leftOut, frames } = read;
   const reading: Reading = {
     handle: read.handle,
     document: read.document,
-    latest: { id, lines: read.lines, scrollY: read.scrollY },
-    reads: new Map([...(same ? known.reads : []), [id, read.lines] as const].slice(-READS_KEPT)),
-    ...(same && known.viewed ? { viewed: known.viewed } : {}),
+    latest: { id, lines, scrollY: read.scrollY },
+    reads: new Map(
+      [...(same ? known.reads : []), [id, { url, lines, leftOut, frames }] as const].slice(
+        -READS_KEPT,
+      ),
+    ),
+    ...(same && known.viewed && known.reads.get(known.viewed)?.url === url
+      ? { viewed: known.viewed }
+      : {}),
     // What `logs` read goes on through the page's documents.
     seen: known?.handle === read.handle ? known.seen : { console: 0, network: 0 },
   };

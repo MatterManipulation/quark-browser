@@ -82,21 +82,29 @@ export function AddressBar({
         ? (suggested.last ?? [])
         : [];
 
+  useEffect(() => {
+    if (focusRequest === 0) return;
+    input.current?.focus();
+    input.current?.select();
+  }, [focusRequest]);
+
+  // A page that moves on while the person isn't typing shows its new address.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only as the address moves, never as typing ends.
+  useEffect(() => {
+    if (document.activeElement !== input.current) setText(undefined);
+    // A new tab comes a moment after the bar took focus for it: it starts
+    // empty, but for what was typed since.
+    else if (!url && typed === undefined) setText("");
+  }, [url]);
+
+  // After that, so what was typed before the bar was there stays in it.
   const goOn = useEffectEvent(() => {
     const before = typedBefore?.();
     if (before) type(before);
   });
   useEffect(() => {
-    if (focusRequest === 0) return;
-    input.current?.focus();
-    input.current?.select();
-    goOn();
+    if (focusRequest !== 0) goOn();
   }, [focusRequest]);
-
-  // A page that moves on while the person isn't typing shows its new address.
-  useEffect(() => {
-    if (document.activeElement !== input.current) setText(undefined);
-  }, [url]);
 
   const type = (value: string) => {
     setText(value);

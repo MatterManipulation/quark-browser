@@ -14,8 +14,8 @@ const WORK = { id: "7a2d3b5f-2c8e-4d4b-8f30-1b2c3d4e5f60", kind: "persistent" as
  * that a policy refused it when it did. Answers the addresses loaded. */
 const named = (r: Rig, site: { icon: string; loads: boolean; content: string }) => {
   const loaded: string[] = [];
-  const sends = (handle: string, requestId: string, request: object) => {
-    const said = { requestId, type: "Image" };
+  const sends = (handle: string, requestId: string, request: object, type = "Image") => {
+    const said = { requestId, type };
     r.core.emit({
       type: "cdp",
       handle,
@@ -38,11 +38,12 @@ const named = (r: Rig, site: { icon: string; loads: boolean; content: string }) 
     if (!url) return undefined;
     loaded.push(url);
     if (!site.loads)
-      sends(handle, "report", {
-        method: "POST",
-        url: "https://a.test/csp",
-        postData: `{"csp-report":{"blocked-uri":"${url}"}}`,
-      });
+      sends(
+        handle,
+        "report",
+        { method: "POST", url: "https://a.test/csp", hasPostData: true },
+        "CSPViolationReport",
+      );
     sends(handle, "icon", { method: "GET", url, urlFragment: mark });
     return Effect.succeed({ result: { value: site.loads } });
   };

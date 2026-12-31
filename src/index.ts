@@ -101,7 +101,7 @@ const windowService = ({ browser, grants, history }: Parts) => {
       yield* pages.exitFullscreen(yield* browser.handleFor(id), windowActor(press));
     }),
     theme: ({ backdrop }) => pages.setTheme(backdrop),
-    present: ({ window, open }) => browser.present(window, open),
+    present: ({ window, open, draws }) => browser.present(window, open, draws),
     passkeyElsewhere: Effect.fn(function* ({ id, press }) {
       yield* pages.passkeyElsewhere(yield* browser.handleFor(id), windowActor(press));
     }),

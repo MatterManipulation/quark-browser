@@ -155,7 +155,7 @@ const followed = (core: Core, id: string) => (state: PageState) =>
         const [next, after] = afterPage(tab, state, now);
         // With a window open nothing sleeps unseen: the last one's closing
         // decides then (`sleepUnkept`), never a sleep decided late meanwhile.
-        const follows = all.windows.length ? after.filter((each) => each.kind !== "unkept") : after;
+        const follows = all.open ? after.filter((each) => each.kind !== "unkept") : after;
         return [
           [tab.profile, follows],
           { ...all, tabs: all.tabs.map((each) => (each.id === id ? next : each)) },
@@ -209,19 +209,18 @@ const drawn = (page: Pick<PageState, "shown"> | undefined) => page?.shown === tr
  * awake, decided as it is marked asleep: a window opened, a place in another
  * quark that draws it, or an agent that took it meanwhile keeps it. */
 const sleepUnseen = (core: Core, id: string) =>
-  sleepIf(
-    core,
-    id,
-    (all, tab) => all.windows.length === 0 && !drawn(pageOf(tab)) && !keptAwake(pageOf(tab)),
-  );
+  sleepIf(core, id, (all, tab) => !all.open && !drawn(pageOf(tab)) && !keptAwake(pageOf(tab)));
 
-/** Puts every page to sleep that nothing keeps awake, as the last of
- * Browser's windows closed. */
+/** Puts every page to sleep that nothing keeps awake, once the last of
+ * Browser's windows closed, unless one opened since. */
 export const sleepUnkept = (core: Core) =>
-  tabs(core).pipe(
+  SubscriptionRef.updateAndGet(core.state, (all) => ({
+    ...all,
+    open: all.windows.length > 0,
+  })).pipe(
     Effect.flatMap((all) =>
       Effect.forEach(
-        all.filter((tab) => tab.page.state === "open"),
+        all.tabs.filter((tab) => tab.page.state === "open"),
         (tab) => sleepUnseen(core, tab.id),
         { discard: true },
       ),

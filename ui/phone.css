@@ -202,50 +202,65 @@
 }
 
 /* Who works in it: the name, what it did last under it, and the one act. */
-.browser-phone .browser-agentbar {
-  border: 0;
+.browser-phone-agent {
+  background: color-mix(in srgb, var(--matter-accent) 7%, transparent);
   font-size: var(--matter-size-small);
 }
-.browser-phone .browser-agentbar-row {
+.browser-phone-agent.waiting {
+  background: color-mix(in srgb, var(--matter-warn) 9%, transparent);
+}
+.browser-phone-agent-row {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
   gap: 0 14px;
-  height: auto;
   padding: 10px var(--matter-gutter);
 }
-.browser-phone .browser-agentbar-row > :is(svg, .browser-agentbar-action) {
+.browser-phone-agent-row > :is(svg, .browser-agent-action) {
   grid-row: 1 / span 2;
 }
-.browser-phone .browser-agentbar-row > svg {
-  width: 20px;
-  height: 20px;
+.browser-phone-agent.waiting .browser-phone-agent-row > svg {
+  color: var(--matter-warn);
 }
-.browser-phone .browser-agentbar-who {
-  max-width: none;
+.browser-phone-agent-who {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--matter-text-strong);
   font: 500 var(--matter-size-body) / 1.3 var(--matter-font);
+  white-space: nowrap;
 }
-.browser-phone .browser-agentbar-last {
+.browser-phone-agent-last {
+  display: flex;
   grid-column: 2;
   justify-self: start;
+  align-items: center;
+  gap: 4px;
   max-width: 100%;
+  height: 24px;
   padding: 0;
+  border: 0;
+  border-radius: var(--matter-radius-small);
+  background: none;
+  color: var(--matter-text-secondary);
+  font: inherit;
 }
-.browser-phone .browser-agentbar-space,
-.browser-phone .browser-agentbar-last::before {
-  display: none;
+.browser-phone-agent-last:focus-visible {
+  outline: 2px solid var(--matter-accent);
+  outline-offset: -2px;
 }
-.browser-phone .browser-agentbar-action {
+.browser-phone-agent-last > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-phone-agent .browser-agent-action {
   grid-column: 3;
   height: var(--matter-target);
   padding-inline: 16px;
   font-size: var(--matter-size-small);
   font-weight: 500;
 }
-.browser-phone .browser-agentbar-action > .browser-icon {
-  display: none;
-}
-.browser-phone .browser-agentbar-log {
-  max-height: none;
+.browser-phone-agent .browser-agent-log {
   padding: 0 var(--matter-gutter) 10px calc(var(--matter-gutter) + 34px);
 }
 

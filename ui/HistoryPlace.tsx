@@ -20,6 +20,7 @@ import type { Visited } from "../src/history.js";
 import { browserService } from "../src/service.js";
 import { Icon } from "./icons.js";
 import type { views } from "./views.js";
+import { usePresent } from "./windows.js";
 
 /** What failed, as the window says it. */
 type Problem = ReturnType<typeof problemOf>;
@@ -52,14 +53,17 @@ interface Listing {
 export function HistoryPlace({ params }: PlaceProps<typeof views, "history">) {
   const navigate = useNavigate<typeof views>();
   const { picked } = useSidebar();
-  const view = useLive(browserService.view);
+  const profiles = useLive(browserService.view, (view) => view.profiles) ?? [];
   const forgetPageCall = useCall(browserService.forgetPage);
   const openCall = useCall(browserService.open);
   const pagesCall = useCall(browserService.pages);
   const [query, setQuery] = useState("");
   const [problem, setProblem] = useState<Problem | undefined>();
   useWindowName("History");
-  const profiles = view?.profiles ?? [];
+  const presentProblem = usePresent(
+    useLive(browserService.view, (view) => view.started),
+    false,
+  );
   const profile =
     profiles.find((each) => each.id === params.profile) ?? profiles.find((each) => each.default);
 
@@ -161,7 +165,7 @@ export function HistoryPlace({ params }: PlaceProps<typeof views, "history">) {
         </div>
       )}
       <ProblemNotice
-        problem={[forgetPageCall.problem, openCall.problem, pagesCall.problem].find(
+        problem={[forgetPageCall.problem, openCall.problem, pagesCall.problem, presentProblem].find(
           (failure) => failure,
         )}
       />

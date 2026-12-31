@@ -20,11 +20,14 @@ const load = (url: string) => `new Promise((done) => {
 
 const read = Effect.fn(function* (link: Link, url: string) {
   // Marked as Browser's own, which the page's log leaves out whenever it is heard (`mirror.ts`).
-  const icon = `${url}#${randomUUID()}`;
+  const mark = randomUUID();
   const contextId = yield* isolated(link);
-  yield* link.remember((mirror) => ({ ...mirror, icon }));
-  const loaded = yield* evaluate(link, load(icon), { contextId, awaitPromise: true });
+  yield* link.remember((mirror) => ({ ...mirror, icon: { mark } }));
+  const loaded = yield* evaluate(link, load(`${url}#${mark}`), { contextId, awaitPromise: true });
   if (!loaded) return undefined;
+  yield* link.remember((mirror) =>
+    mirror.icon?.mark === mark ? { ...mirror, icon: { mark, loaded: true } } : mirror,
+  );
   const { main } = yield* frames(link);
   const { content } = yield* link.send<{ content: string }>("Page.getResourceContent", {
     frameId: main.id,

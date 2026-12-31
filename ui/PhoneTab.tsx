@@ -20,11 +20,11 @@ import { siteName, siteOf, titleOf } from "../src/addresses.js";
 import { browserService, settings } from "../src/service.js";
 import type { BrowserView, TabView } from "../src/view.js";
 import { AddressBar } from "./AddressBar.js";
-import { AgentBar } from "./AgentBar.js";
 import { errorPage, waitsThere } from "./format.js";
 import { Favicon } from "./icons.js";
 import { useNewTabField } from "./NewTabField.js";
 import { OverPageContext } from "./over.js";
+import { PhoneAgent } from "./PhoneAgent.js";
 import { pageLines } from "./PhoneRow.js";
 import { SiteMark } from "./SiteMark.js";
 import { type TabAct, useTabActs } from "./tab-acts.js";
@@ -122,9 +122,9 @@ export function PhoneTab({
           <p className="browser-phone-said">No tabs open.</p>
         ) : (
           <>
-            {/* A press in the page takes it from an agent any time; here only this can. */}
-            <AgentBar
-              tab={tab.driver.kind === "agent" ? { ...tab, agentAt: "acting" } : tab}
+            <PhoneAgent
+              key={`agent ${tab.id}`}
+              tab={tab}
               onTakeOver={() => void controlling.run({ id: tab.id, change: "take" })}
               onResume={() => void controlling.run({ id: tab.id, change: "resume" })}
             />
