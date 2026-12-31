@@ -6,6 +6,7 @@ import {
   EDIT,
   FILE_FIELD,
   GIVE_FILES,
+  HOLDS_MORE,
   POLL_QUIET,
   PREPARE_ACT,
   SELECT_WORD,
@@ -549,4 +550,21 @@ test("a wait for words sees them come and go by style as by text, looks at a pag
     Reflect.deleteProperty(document.body, "innerText");
     vi.useRealTimers();
   }
+});
+
+test("whether a page holds more than so many pieces", () => {
+  document.head.innerHTML = "";
+  document.body.innerHTML = "<p>one <b>two</b></p><!-- not this --><p>three</p>";
+  const more = new Function(`return (${HOLDS_MORE})`)() as (most: number) => boolean;
+  // html, head, body, p, "one ", b, "two", p, "three"
+  expect([more(8), more(9)]).toEqual([true, false]);
+  // A long text's lines count, and what a component of the page's own holds.
+  const text = document.querySelector("b")?.firstChild as Text;
+  text.data = "x".repeat(500);
+  expect([more(18), more(19)]).toEqual([true, false]);
+  const inside = (document.querySelector("b") as HTMLElement).parentElement?.attachShadow({
+    mode: "open",
+  });
+  if (inside) inside.innerHTML = "<i></i>".repeat(5);
+  expect([more(23), more(24)]).toEqual([true, false]);
 });

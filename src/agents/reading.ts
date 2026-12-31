@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import { DialogOpen, MatterCovered, RefUnknown, SnapshotGone } from "../failures.js";
 import type { SnapshotInput } from "../inputs.js";
 import { sentence } from "../model.js";
-import type { Line } from "../outline.js";
+import { isUnread, type Line, TOO_LARGE } from "../outline.js";
 import type { AgentActor, WebSnapshot } from "../pages/model.js";
 import {
   BUDGET,
@@ -119,7 +119,9 @@ const reading = Effect.fn(function* (
     : undefined;
   const of = input.of;
   const answer = yield* written(inner, input.tab, taken.reading, (refs): Read | undefined => {
-    if (base) return changes(base, lines, refs, BUDGET.view);
+    // Neither what it holds nor what changed there can be said.
+    if (isUnread(lines)) return { lines: [TOO_LARGE] };
+    if (base) return changes(isUnread(base) ? [] : base, lines, refs, BUDGET.view);
     if (input.find) {
       const hits = found(lines, refs, input.find, cursor, BUDGET.page);
       return hits.lines.length || cursor

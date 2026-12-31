@@ -298,6 +298,23 @@ export const SELECT_VALUES = `function (values) {
   this.dispatchEvent(new Event("change", { bubbles: true }));
   return "selected";
 }`;
+/** Whether reading the page would answer more than `most` pieces: its
+ * elements and texts, a long text one more for each 50 characters, as each of
+ * its lines on screen is a piece too, with its own frames and shadow roots. */
+export const HOLDS_MORE = `function (most) {
+  let count = 0;
+  const holds = (root) => {
+    const walker = document.createTreeWalker(root, 5);
+    for (let node; (node = walker.nextNode()); ) {
+      count += node.nodeType === 3 ? 1 + Math.floor(node.length / 50) : 1;
+      if (count > most) return true;
+      const inside = node.shadowRoot || (node.localName === "iframe" && node.contentDocument);
+      if (inside && holds(inside)) return true;
+    }
+    return false;
+  };
+  return holds(document);
+}`;
 export const WAIT_FOR = `function (text, gone, ms) {
   const done = () => {
     const shown = document.body ? document.body.innerText : "";
