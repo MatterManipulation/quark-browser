@@ -107,21 +107,26 @@ export function downloadLine(download: Download): string {
   }
 }
 
-/** The working banner follows call activity, with its two-second tail.
- * A takeover keeps Resume visible for as long as the agent waits. */
+/** Who has a tab besides the person: an agent for as long as it drives there,
+ * or one that waits for Resume since they took over. */
 export function drivingLine(
-  tab: Pick<TabView, "driver" | "agentAt">,
+  tab: Pick<TabView, "driver">,
   /** The computer its tab is on, where what is drawn is the person's own view of it. */
   apart?: string,
-): { text: string; tone: "agent" | "waiting" } | undefined {
+): { who: string; text: string; tone: "agent" | "waiting" } | undefined {
   const driver = tab.driver;
-  if (driver.kind === "agent" && tab.agentAt === "acting")
+  if (driver.kind === "agent")
     return {
+      who: sentence(driver.agent.name),
       text: `${sentence(driver.agent.name)} is working ${apart ? `in its own tab on ${apart}` : "here"}`,
       tone: "agent",
     };
   if (driver.kind === "person" && driver.from)
-    return { text: `You took over from ${driver.from.name}`, tone: "waiting" };
+    return {
+      who: sentence(driver.from.name),
+      text: `You took over from ${driver.from.name}`,
+      tone: "waiting",
+    };
   return undefined;
 }
 
@@ -144,36 +149,6 @@ export function waitsThere(
   if (tab.dialog && tab.driver.kind !== "agent") return `${who} has a message open ${where}.`;
   if (tab.passkey) return `${who} asks for a passkey ${where}.`;
   return undefined;
-}
-
-/** Agents at work in tabs other than the one in front, as the line over the
- * stage says it, and the tab its Go to tab goes to: the one acted in last. It
- * shows while one of them acted lately, and counts every tab they drive
- * there, as many as the tab list marks theirs. */
-export function agentsElsewhere(
-  tabs: readonly TabView[],
-  front: string | undefined,
-): { text: string; who: string; last?: string; tab: string } | undefined {
-  const away = tabs.filter((tab) => tab.id !== front && tab.driver.kind === "agent");
-  const latest = away
-    .filter((tab) => tab.agentAt !== undefined)
-    .reduce<TabView | undefined>(
-      (best, tab) => (!best || (tab.log.at(-1)?.at ?? 0) > (best.log.at(-1)?.at ?? 0) ? tab : best),
-      undefined,
-    );
-  if (latest?.driver.kind !== "agent") return undefined;
-  const names = [
-    ...new Set(away.flatMap((tab) => (tab.driver.kind === "agent" ? [tab.driver.agent.name] : []))),
-  ];
-  const who = names.length === 1 ? sentence(names[0] as string) : "Agents";
-  const where = away.length === 1 ? titleOf(latest.title, latest.url) : `${away.length} tabs`;
-  const last = latest.log.at(-1)?.text;
-  return {
-    text: `${who} ${names.length === 1 ? "is" : "are"} working in ${where}`,
-    who,
-    ...(last && away.length === 1 ? { last } : {}),
-    tab: latest.id,
-  };
 }
 
 /** The window's name, with who is at work in it: "… · Claude working". */
