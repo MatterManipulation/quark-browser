@@ -114,7 +114,13 @@ export interface WebSnapshotOptions {
   /** Console and network entries after these cursors. */
   consoleSince?: number;
   networkSince?: number;
+  /** An earlier read to go on in: while the page still shows its document
+   * and no dialog waits, its lines are answered and the page isn't read again. */
+  goOn?: WebRead & { readonly document: string };
 }
+
+/** What a read keeps of a page: its address, lines, and what it says of the rest. */
+export type WebRead = Pick<WebSnapshot, "url" | "lines" | "leftOut" | "frames">;
 
 export interface WebWait {
   text?: string;
