@@ -30,6 +30,7 @@
 - A page too large to read (a whole language specification on one page) no longer cuts Matter off from all its tabs until it restarts. The agent is told it is too large, and how to read a part.
 - **open** and **navigate** answer with an app's page once it has drawn what it asked for, up to about a second later, where they answered with next to nothing. Any other page answers as soon as before.
 - An agent reads a table's row and column headers with the rest of the page's words: in its first look, the page's text and what an action changed. Before, it saw the numbers without what they were of.
+- An agent that gives a page a file is told which file went to which field, not that nothing on the page changed.
 - Agent actions settle faster on the backend clock (waiting for action-triggered XHR/Fetch up to 1 s and a quiet page instead of a fixed in-page timer), avoiding background-tab timer throttling and delayed-dialog stalls, while setup retries if a new tab's revision moves mid-attach and busy network/console pages no longer redraw unrelated UI.
 - A page that swaps its views without loading again no longer grows in memory with each step an agent takes there, nor with each click of yours after an agent's: Browser lets go of what a step touched once it is over.
 - Browser's skill tells an agent how to use Browser on another of your computers.
