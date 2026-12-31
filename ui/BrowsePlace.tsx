@@ -126,6 +126,12 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   const [sizing, setSizing] = useState(false);
   const sizeAnchor = useRef<HTMLDivElement>(null);
   const [focusRequest, setFocusRequest] = useState(0);
+  // A new tab's bar is a new one: nothing typed for the tab before comes along.
+  const [bar, setBar] = useState(0);
+  const askAddress = () => {
+    setBar((count) => count + 1);
+    setFocusRequest((count) => count + 1);
+  };
   const [pageFocus, setPageFocus] = useState<{ tab: string; n: number }>();
   const focusPage = (tab: string) => setPageFocus((was) => ({ tab, n: (was?.n ?? 0) + 1 }));
   const started = useRef(false);
@@ -240,7 +246,7 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
       if (!opened.ok) return;
       const { id } = opened.value;
       navigate("browse", { tab: id });
-      if (!input.url) setFocusRequest((count) => count + 1);
+      if (!input.url) askAddress();
     } catch (error) {
       failed(error);
     }
@@ -292,7 +298,7 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
         focusPage(after.show);
       } else if (after.address) {
         navigate("browse", {});
-        setFocusRequest((count) => count + 1);
+        askAddress();
       }
     } catch (error) {
       failed(error);
@@ -498,6 +504,7 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
               />
             </Tooltip>
             <AddressBar
+              key={bar}
               url={blank || !front ? "" : viewed ? awayPlace.address : front.url}
               engine={search}
               focusRequest={focusRequest}
