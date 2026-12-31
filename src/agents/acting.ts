@@ -27,7 +27,7 @@ import type {
   WaitInput,
 } from "../inputs.js";
 import { agentOwnerId, ownsTab } from "../model.js";
-import type { Line } from "../outline.js";
+import { isUnread, type Line, TOO_LARGE } from "../outline.js";
 import { nodeOf } from "../pages/acting.js";
 import type { AgentActor, WebActed, WebNavigated } from "../pages/model.js";
 import { PAGE_LIMITS } from "../pages/model.js";
@@ -101,7 +101,9 @@ const changedSince = Effect.fn(function* (
 ) {
   const after = yield* read(inner, input.tab, actor);
   const diff = yield* written(inner, input.tab, after.reading, (refs) =>
-    changes(before.lines, after.lines, refs, BUDGET.changes),
+    isUnread(after.lines)
+      ? { lines: [] }
+      : changes(isUnread(before.lines) ? [] : before.lines, after.lines, refs, BUDGET.changes),
   );
   const scrollY = Math.round(after.page.viewport.scrollY);
   const scrolled = before.scrollY !== scrollY;
@@ -110,7 +112,9 @@ const changedSince = Effect.fn(function* (
       ? `Changed since ${before.id} (now snapshot ${after.id}):`
       : scrolled
         ? `Scrolled to ${scrollY} px from the page's top (snapshot ${after.id}).`
-        : `Nothing on the page changed (snapshot ${after.id}).`,
+        : isUnread(after.lines)
+          ? `What changed can't be told. ${TOO_LARGE}`
+          : `Nothing on the page changed (snapshot ${after.id}).`,
     ...(diff.lines.length && scrolled ? [`Scrolled to ${scrollY} px from the page's top.`] : []),
     ...diff.lines,
     ...(diff.left ? [`${diff.left} A snapshot of "full" reads the whole page.`] : []),

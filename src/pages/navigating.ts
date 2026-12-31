@@ -16,7 +16,7 @@ import type { Change } from "./authority.js";
 import { type At, agentChanges, ownCarries, ownChanges } from "./enter.js";
 import { change, deniedIn, type Inner, loadFailed } from "./inner.js";
 import type { AgentActor, OwnActor, WebNavigated, WebNavigation } from "./model.js";
-import { type PageRecord, type Surface, until } from "./surface.js";
+import { coming, type PageRecord, type Surface, until } from "./surface.js";
 
 /** How long a navigation waits to commit before answering where the page is. */
 export const COMMIT_MS = 15_000;
@@ -34,6 +34,7 @@ const NAVIGATED: Record<Exclude<WebNavigation["kind"], "url">, string> = {
 const going = (to: WebNavigation): Change => ({
   what: to.kind === "url" ? `go to ${to.url}` : NAVIGATED[to.kind],
   ...(to.kind === "url" ? { to: to.url } : {}),
+  leaves: to.kind === "url" || to.kind === "stop",
 });
 
 /** Where the page went on and its directives stopped it, as the agent hears it. */
@@ -53,27 +54,32 @@ const reached = (record: PageRecord, mirror: Mirror): WebNavigated => {
   };
 };
 
-/** Sends a navigation; one that fails at once (no such host) says so on the page. */
+/** Sends a navigation, and answers where Back or Forward goes; one that fails
+ * at once (no such host) says so on the page. */
 const send = (at: At, to: WebNavigation) =>
   Effect.gen(function* () {
-    if (to.kind === "reload") return yield* Effect.asVoid(at.command({ kind: "reload" }));
+    if (to.kind === "reload") {
+      yield* at.command({ kind: "reload" });
+      return undefined;
+    }
     if (to.kind === "stop") {
       yield* stopLoading(at.link);
       // Chromium says nothing more of a load it was told to stop, least of
       // all of a page that hadn't come: the page is done loading here.
-      return yield* change(at.surface, (record) => ({
+      yield* change(at.surface, (record) => ({
         ...record,
         starting: false,
         facts: { ...record.facts, loading: false },
       }));
+      return undefined;
     }
     if (to.kind !== "url") {
-      const went = yield* goBy(at.link, to.kind === "back" ? -1 : 1);
-      return went ? undefined : yield* new NoHistory({ direction: to.kind });
+      const back = yield* goBy(at.link, to.kind === "back" ? -1 : 1);
+      return back ?? (yield* new NoHistory({ direction: to.kind }));
     }
     const error = yield* goTo(at.link, to.url);
     // Aborted is what a navigation that became a download says too.
-    if (!error || error === "net::ERR_ABORTED") return;
+    if (!error || error === "net::ERR_ABORTED") return undefined;
     yield* loadFailed(at.surface, to.url, error);
     return yield* new LoadFailed({ error });
   });
@@ -86,13 +92,15 @@ const start = (at: At, to: WebNavigation) =>
     goingFor: record.holder,
   })).pipe(Effect.andThen(send(at, to)));
 
-/** What a navigation sent from the document `before` became: the page it
- * reached, a download, or the page staying where it was. One the directives
+/** What a navigation sent from the page as `before` was became: the page it
+ * reached, a download, or the page staying where it was. Back and Forward go
+ * to `entry`, which a web app shows in the document it has. One the directives
  * stopped on its way (a redirect, a window it opened) fails, saying where. */
 const outcome = (
   inner: Inner,
   surface: Surface,
-  before: string | undefined,
+  before: PageRecord,
+  entry: string | undefined,
   downloaded: Effect.Effect<string>,
 ) =>
   Effect.gen(function* () {
@@ -100,7 +108,10 @@ const outcome = (
     const first = yield* Effect.raceFirst(
       until(
         surface,
-        (record) => record.core?.document !== before || record.blocked !== undefined,
+        (record) =>
+          record.core?.document !== before.core?.document ||
+          record.blocked !== undefined ||
+          (!record.starting && entry !== before.facts.url && record.facts.url === entry),
       ).pipe(Effect.map((record) => ({ record }))),
       downloaded.pipe(Effect.map((name) => ({ name }))),
     ).pipe(Effect.timeoutOption(COMMIT_MS));
@@ -113,10 +124,12 @@ const outcome = (
         url: (yield* now).facts.url,
       } satisfies WebNavigated;
     const { record } = first.value;
-    if (record.blocked !== undefined && record.core?.document === before)
+    if (record.blocked !== undefined && record.core?.document === before.core?.document)
       return yield* stopped(inner, surface, record.blocked);
     // Its title is read before its load ends: the answer is the new page's.
-    yield* until(surface, (each) => !each.facts.loading).pipe(Effect.timeoutOption(LOAD_MS));
+    yield* until(surface, (each) => !coming(each.facts) || !!each.dialog).pipe(
+      Effect.timeoutOption(LOAD_MS),
+    );
     const [loaded, mirror] = yield* Effect.all([now, Ref.get(surface.mirror)]);
     if (loaded.blocked !== undefined) return yield* stopped(inner, surface, loaded.blocked);
     return reached(loaded, mirror);
@@ -135,7 +148,7 @@ export const navigate = (inner: Inner, handle: WebHandle, to: WebNavigation, act
             if (next.kind === "download") return next.name;
           }
         });
-        yield* start(at, to);
+        const entry = yield* start(at, to);
         if (to.kind === "stop") {
           const [record, mirror] = yield* Effect.all([
             SubscriptionRef.get(at.surface.record),
@@ -143,7 +156,7 @@ export const navigate = (inner: Inner, handle: WebHandle, to: WebNavigation, act
           ]);
           return reached(record, mirror);
         }
-        return yield* outcome(inner, at.surface, at.record.core?.document, downloaded);
+        return yield* outcome(inner, at.surface, at.record, entry, downloaded);
       }),
     ),
   );
@@ -166,6 +179,12 @@ const carried = (inner: Inner, surface: Surface, to: WebNavigation) =>
 export const go = (inner: Inner, handle: WebHandle, to: WebNavigation, actor: OwnActor) =>
   ownChanges(inner, handle, actor, going(to), ({ surface }) =>
     FiberHandle.clear(surface.going).pipe(
+      // Where a page that hasn't come was to go no longer stands.
+      Effect.andThen(
+        change(surface, ({ pending, ...record }) =>
+          pending && !going(to).leaves ? { ...record, pending } : record,
+        ),
+      ),
       Effect.andThen(FiberHandle.run(surface.going, carried(inner, surface, to))),
       Effect.asVoid,
     ),

@@ -55,19 +55,15 @@ export const attach = <E>(
       "Runtime.callFunctionOn",
       { objectId: named, functionDeclaration: OWN_FILE_FIELD, returnByValue: false },
     );
+    // Let go with the operation's other objects, however this ends: held, it
+    // would keep the file in the page's memory until the page went.
     const own = result.objectId;
-    return yield* Effect.gen(function* () {
-      yield* link.send("DOM.setFileInputFiles", { files: [...paths], objectId: own });
-      yield* check;
-      return yield* call<boolean>(link, field, GIVE_FILES, [
-        { objectId: named },
-        { objectId: own },
-        asked.multiple,
-        asked.accept,
-      ]);
-    }).pipe(
-      // Its own field is let go however this ended, given or refused: held, it
-      // would keep the file in the page's memory until the page went.
-      Effect.ensuring(Effect.ignore(link.send("Runtime.releaseObject", { objectId: own }))),
-    );
+    yield* link.send("DOM.setFileInputFiles", { files: [...paths], objectId: own });
+    yield* check;
+    return yield* call<boolean>(link, field, GIVE_FILES, [
+      { objectId: named },
+      { objectId: own },
+      asked.multiple,
+      asked.accept,
+    ]);
   });

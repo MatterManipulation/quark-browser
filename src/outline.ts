@@ -65,6 +65,16 @@ export function runTogether(
     .trim();
 }
 
+/** What is said of a page too large to read, in place of what it holds. */
+export const TOO_LARGE =
+  "This page is too large to read here. In a tab you opened, evaluate can answer a part of it; or open a page that holds only that part.";
+
+/** All the outline of such a page holds. */
+export const UNREAD: Line = { depth: 0, role: "text", label: JSON.stringify(TOO_LARGE) };
+
+/** Whether an outline is that of a page too large to read. */
+export const isUnread = (lines: readonly Line[]) => lines[0] === UNREAD;
+
 export interface Outline {
   lines: Line[];
   /** Lines past the outline's length, and nodes a viewport outline left out. */
@@ -347,7 +357,10 @@ const wordsUnder = (byId: Reading["byId"], id: string): string => {
  * clicks (DOMSnapshot's isClickable), its role says nothing, it holds no
  * control of its own (that control is what's acted on), and it holds words
  * to name it by. A wrapper listening for its children's clicks fails the
- * third test; a bare box with no words, the fourth.
+ * third test; a bare box with no words, the fourth. One that holds others
+ * like it (a board and its cards, a card and its star) is one to act on, and
+ * so is each of them; one whose words are all in another it holds is only a
+ * wrapper, whose clicks that other one brings it.
  */
 const rolelessClickable = (
   byId: Reading["byId"],
@@ -360,6 +373,28 @@ const rolelessClickable = (
   ROLELESS.has(role) &&
   !(node.childIds ?? []).some((child) => holdsControl(byId, child)) &&
   wordsUnder(byId, node.nodeId).length > 0;
+
+/** What a role-less clickable holds that takes clicks too: nothing, others
+ * beside words or a picture of its own, or one that holds `all` it has. */
+const holdsClickable = (reading: Reading, node: AxNode, depth = 0): "none" | "some" | "all" => {
+  const { byId, options } = reading;
+  const factsOf = (each: AxNode) =>
+    each.backendDOMNodeId === undefined ? undefined : options.factsOf?.(each.backendDOMNodeId);
+  const spoken = (node.childIds ?? []).flatMap((id) => {
+    const child = byId.get(id);
+    const says = wordsUnder(byId, id) || text(child?.role?.value) === "img";
+    return child && says && !factsOf(child)?.hidden ? [child] : [];
+  });
+  if (depth > 50) return "none";
+  // It holds no control of its own, so neither does what it holds.
+  const held = spoken.map((child) =>
+    factsOf(child)?.clickable && !child.ignored && ROLELESS.has(text(child.role?.value))
+      ? "all"
+      : holdsClickable(reading, child, depth + 1),
+  );
+  if (held.length === 1) return held[0] ?? "none";
+  return held.some((each) => each !== "none") ? "some" : "none";
+};
 
 /** The lines a run of words and links comes to. */
 const linesOfRun = (done: Run): Line[] => {
@@ -571,6 +606,8 @@ const line = (
   const { options, runs, byId } = reading;
   const { role, name, roleless, actionable, properties } = about;
   const { box, offscreen } = placeOf(reading, node);
+  const holds = roleless ? holdsClickable(reading, node) : "none";
+  if (holds === "all") return { depth, saying: said };
   // Out of view, with what it holds.
   if (offscreen && options.onlyViewport) {
     reading.leftOut.offscreen += 1;
@@ -612,7 +649,8 @@ const line = (
   flush(reading);
   add(reading, written);
   // A field says all it holds, and a role-less clickable's words are its name.
-  if (FIELDS.has(role) || DATES.has(role) || roleless) return undefined;
+  if (FIELDS.has(role) || DATES.has(role)) return undefined;
+  if (roleless && holds === "none") return undefined;
   return { depth: depth + 1, saying: name || said };
 };
 
