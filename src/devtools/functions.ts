@@ -346,6 +346,23 @@ export const POLL_QUIET = `function (needMs, activeNeedMs) {
   return entry ? entry.read(needMs, target) : { done: needMs >= 0, idle: Math.max(0, needMs), active: false };
 }`;
 
+/** Whether nothing came into the page, went or changed its words since this
+ * last ran there: false the first time. What it watches with ends at the
+ * first change, so a page asked no more is left with nothing. */
+export const CONTENT_QUIET = `function () {
+  const key = Symbol.for("browser.content");
+  const quiet = window[key] !== undefined && !window[key].changed;
+  if (window[key]) window[key].observer.disconnect();
+  const watch = { changed: false };
+  watch.observer = new MutationObserver(() => {
+    watch.changed = true;
+    watch.observer.disconnect();
+  });
+  watch.observer.observe(document, { subtree: true, childList: true, characterData: true });
+  window[key] = watch;
+  return quiet;
+}`;
+
 /** What a development build says draws the point (x, y) of the page's view:
  * the nearest component with a name (React's, Vue's or Svelte's), and the
  * file and line where the build gives them. Run in the page's own world, as

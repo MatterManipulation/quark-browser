@@ -47,6 +47,8 @@ export interface Facts {
   readonly url: string;
   readonly title: string;
   readonly loading: boolean;
+  /** It still loads, and is read and acted on as it is (`USABLE`). */
+  readonly usable?: true;
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
   readonly favicon?: string;
@@ -152,6 +154,9 @@ export const laidOutAt = (record: PageRecord, size: PageSize | undefined): PageR
   return size ? { ...rest, size } : rest;
 };
 
+/** Whether a page is still to come: it loads, and isn't `usable` yet. */
+export const coming = (page: Pick<Facts, "loading" | "usable">) => page.loading && !page.usable;
+
 /** The record once `holds` is true of it. */
 export const until = (surface: Surface, holds: (record: PageRecord) => boolean) =>
   SubscriptionRef.changes(surface.record).pipe(
@@ -228,6 +233,7 @@ export function stateOf(record: PageRecord, denied: (url: string) => boolean): P
     title: facts.title,
     ...(facts.favicon ? { favicon: facts.favicon } : {}),
     loading: facts.loading,
+    ...(facts.usable ? { usable: true as const } : {}),
     canGoBack: facts.canGoBack,
     canGoForward: facts.canGoForward,
     zoom: core?.zoom ?? 1,

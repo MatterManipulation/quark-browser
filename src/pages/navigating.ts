@@ -16,7 +16,7 @@ import type { Change } from "./authority.js";
 import { type At, agentChanges, ownCarries, ownChanges } from "./enter.js";
 import { change, deniedIn, type Inner, loadFailed } from "./inner.js";
 import type { AgentActor, OwnActor, WebNavigated, WebNavigation } from "./model.js";
-import { type PageRecord, type Surface, until } from "./surface.js";
+import { coming, type PageRecord, type Surface, until } from "./surface.js";
 
 /** How long a navigation waits to commit before answering where the page is. */
 export const COMMIT_MS = 15_000;
@@ -116,7 +116,9 @@ const outcome = (
     if (record.blocked !== undefined && record.core?.document === before)
       return yield* stopped(inner, surface, record.blocked);
     // Its title is read before its load ends: the answer is the new page's.
-    yield* until(surface, (each) => !each.facts.loading).pipe(Effect.timeoutOption(LOAD_MS));
+    yield* until(surface, (each) => !coming(each.facts) || !!each.dialog).pipe(
+      Effect.timeoutOption(LOAD_MS),
+    );
     const [loaded, mirror] = yield* Effect.all([now, Ref.get(surface.mirror)]);
     if (loaded.blocked !== undefined) return yield* stopped(inner, surface, loaded.blocked);
     return reached(loaded, mirror);
