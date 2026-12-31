@@ -17,6 +17,7 @@
 - A page that logs a lot stays light. Browser had everything it ever logged held in memory until the page went; now only its last 1,000 or so messages stay, as in Chrome. Logging from deep in its code costs it far less too.
 - An agent that looks at a page whose dialog is open is told of the dialog at once, and can answer it. It used to wait until you answered it yourself.
 - An agent can no longer reload a page that failed to load on a site you blocked for agents: the reload now asks about the site that failed, as going there does.
+- An agent waiting for words to show or go sees it when the page does it by style (a spinner hidden, a dialog or a menu opened), instead of waiting out its whole time and failing.
 - Agent actions settle faster on the backend clock (waiting for action-triggered XHR/Fetch up to 1 s and a quiet page instead of a fixed in-page timer), avoiding background-tab timer throttling and delayed-dialog stalls, while setup retries if a new tab's revision moves mid-attach and busy network/console pages no longer redraw unrelated UI.
 - A page that swaps its views without loading again no longer grows in memory with each step an agent takes there, nor with each click of yours after an agent's: Browser lets go of what a step touched once it is over.
 - Browser's skill tells an agent how to use Browser on another of your computers.

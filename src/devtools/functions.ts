@@ -299,15 +299,35 @@ export const SELECT_VALUES = `function (values) {
   return "selected";
 }`;
 export const WAIT_FOR = `function (text, gone, ms) {
-  const shows = (needle) => (document.body ? document.body.innerText : "").includes(needle);
-  const done = () => (text === null || shows(text)) && (gone === null || !shows(gone));
+  const done = () => {
+    const shown = document.body ? document.body.innerText : "";
+    return (text === null || shown.includes(text)) && (gone === null || !shown.includes(gone));
+  };
   return new Promise((resolve) => {
     if (done()) return resolve(true);
-    const observer = new MutationObserver(() => {
-      if (done()) { observer.disconnect(); clearTimeout(timer); resolve(true); }
+    let looked = 0, later;
+    const end = (met) => {
+      observer.disconnect();
+      removeEventListener("transitionend", look, true);
+      clearTimeout(timer);
+      clearTimeout(later);
+      resolve(met);
+    };
+    const look = () => {
+      clearTimeout(later);
+      later = undefined;
+      if (done()) return end(true);
+      looked = performance.now();
+    };
+    // A page also shows and hides by a class or a style, which it may change
+    // every frame to move something: those are looked at ten times a second.
+    const observer = new MutationObserver((records) => {
+      if (performance.now() - looked >= 100 || records.some((each) => each.type !== "attributes")) look();
+      else later ??= setTimeout(look, 100);
     });
-    observer.observe(document, { subtree: true, childList: true, characterData: true });
-    const timer = setTimeout(() => { observer.disconnect(); resolve(false); }, ms);
+    observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+    addEventListener("transitionend", look, true);
+    const timer = setTimeout(() => end(done()), ms);
   });
 }`;
 /** Starts a quiet watcher in Browser's isolated world: tracks the latest
