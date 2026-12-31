@@ -277,6 +277,35 @@ const waitQuiet = (
     return { kind: "quiet" as const, done: false };
   });
 
+/** Whether a page that just loaded, as `loaded` has it, went quiet. */
+const drawn = (inner: Inner, surface: Surface, loaded: PageRecord, begunAt: number) =>
+  Effect.gen(function* () {
+    const { cursor } = (yield* Ref.get(surface.mirror)).network;
+    const after = yield* waitQuiet(
+      inner,
+      surface,
+      loaded,
+      new Set(),
+      cursor,
+      SETTLE.quietMs,
+      (record) => record.blocked !== undefined,
+      begunAt,
+    );
+    return after.kind === "quiet" && after.done;
+  });
+
+/** Waits as after an action for a page that loaded with next to nothing on it
+ * to draw, where what it asked for is still on its way: whether it had to. */
+export const drawing = (inner: Inner, handle: WebHandle, actor: AgentActor) =>
+  agentReads(inner, handle, actor, ({ surface, record, link }) =>
+    Effect.gen(function* () {
+      if (!hasNewFetch(yield* Ref.get(surface.mirror), new Set())) return false;
+      const begunAt = yield* Clock.currentTimeMillis;
+      yield* Effect.raceFirst(drawn(inner, surface, record, begunAt), link.dialogOpened);
+      return true;
+    }).pipe(Effect.catchTag("DialogOpened", () => Effect.succeed(true))),
+  );
+
 /** After an action: watches DOM quiet and action-triggered XHR/Fetch on the
  * backend clock while racing against navigation or directive blocks; if a
  * navigation starts, waits for the load and then a quiet DOM on the new
@@ -319,18 +348,7 @@ const settle = (
       Effect.timeoutOption(SETTLE.capMs),
     );
     if (Option.isNone(loaded) || !loaded.value.core) return false;
-    const postLoadCursor = (yield* Ref.get(surface.mirror)).network.cursor;
-    const after = yield* waitQuiet(
-      inner,
-      surface,
-      loaded.value,
-      new Set(),
-      postLoadCursor,
-      SETTLE.quietMs,
-      (record) => record.blocked !== undefined,
-      begunAt,
-    );
-    return after.kind === "quiet" && after.done;
+    return yield* drawn(inner, surface, loaded.value, begunAt);
   });
 
 /** Errors the page logged after `cursor`, as an action says them. */

@@ -42,12 +42,14 @@ export const glance = Effect.fn(function* (
   said: string,
   actor: AgentActor,
   notes: readonly string[] = [],
+  /** What was just read of it, where it was. */
+  came?: Effect.Success<ReturnType<typeof read>>,
 ) {
   const view = yield* inner.browser.tab(tab);
-  const head = `${said}: ${where(view)}`;
+  const head = `${said}: ${where(came?.page ?? view)}`;
   if (view.state.state === "failed")
     return `${head}\nIt didn't load: ${view.state.problem.message}`;
-  const { lines, id, reading } = yield* read(inner, tab, actor);
+  const { lines, id, reading } = came ?? (yield* read(inner, tab, actor));
   const first = yield* written(inner, tab, reading, (refs) =>
     firstView(lines, refs, BUDGET.glance),
   );
