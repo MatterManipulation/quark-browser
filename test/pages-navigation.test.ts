@@ -55,6 +55,28 @@ it.effect("a navigation that failed fails only itself: the next isn't told its e
   }),
 );
 
+it.effect("an agent's reload of a page that failed to load needs what going there does", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    yield* r.pages.answer(PROFILE.id, "https://fail.test:443", "agents", false);
+    const fails = "https://fail.test/";
+    // A tab that never showed a page, and one that shows another site's.
+    const fresh = yield* r.pages.create({ profile: PROFILE, url: fails });
+    const shown = yield* r.made();
+    yield* r.pages.go(shown, { kind: "url", url: fails }, PERSON);
+    for (const handle of [fresh, shown]) {
+      yield* r.until(handle, (state) => state.failed !== undefined);
+      const { document } = yield* r.state(handle);
+      const own = agent("own");
+      const reload = r.calling(own, r.pages.navigate(handle, { kind: "reload" }, own));
+      expect(yield* through(codeOf(reload))).toBe("WEB_SITE_DENIED");
+      const after = yield* r.state(handle);
+      expect(after.document).toBe(document);
+      expect(after.driver.kind).not.toBe("agent");
+    }
+  }),
+);
+
 it.effect("a navigation that turns into a download says so, and the page stays as it was", () =>
   Effect.gen(function* () {
     const r = yield* rig;
