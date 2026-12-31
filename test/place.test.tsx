@@ -4,7 +4,7 @@
 // What the window says and asks goes to its own computer's Browser alone.
 
 import { testClient, testPeers } from "@matter/testing";
-import { act, type ReactNode } from "react";
+import { act, type ReactNode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, test } from "vitest";
 import type { Download, Profile } from "../src/model.js";
@@ -77,6 +77,133 @@ test("only a window that draws pages says it is open: one away from Browser's co
       input: expect.objectContaining({ open: true, draws: true }),
     },
   ]);
+});
+
+test("Browser comes back to the tab it left, as from History, and to the first once that one closed", async () => {
+  const [first, second, third] = ["b0000left1", "b0000left2", "b0000left3"].map((id) =>
+    tabOf({ id, title: id, url: `https://${id}.test/` }),
+  ) as [TabView, TabView, TabView];
+  const address = () =>
+    document.querySelector<HTMLInputElement>("[aria-label='Address and search']")?.value;
+  const leave = async () => {
+    await act(async () => root?.unmount());
+    root = undefined;
+  };
+  await windowOver([computer("studio", [first, second, third])], second.id);
+  expect(address()).toBe(second.url);
+  // History takes the tabs' place in the window; Back to Browser names no tab.
+  await leave();
+  await windowOver([computer("studio", [first, second, third])]);
+  expect(address()).toBe(second.url);
+  await leave();
+  await windowOver([computer("studio", [first, third])]);
+  expect(address()).toBe(first.url);
+  // A tab the place names is the one shown.
+  await leave();
+  await windowOver([computer("studio", [first, second, third])], third.id);
+  expect(address()).toBe(third.url);
+});
+
+test("each computer's Browser comes back to its own tab", async () => {
+  // The same tabs' IDs on both, as a copied Browser has.
+  const [first, second] = ["b0000both1", "b0000both2"].map((id) =>
+    tabOf({ id, title: id, url: `https://${id}.test/` }),
+  ) as [TabView, TabView];
+  const shows = async (name: string, tab?: string) => {
+    await act(async () => root?.unmount());
+    root = undefined;
+    await windowOver([computer(name, [first, second])], tab);
+    return document.querySelector<HTMLInputElement>("[aria-label='Address and search']")?.value;
+  };
+  expect(await shows("attic", second.id)).toBe(second.url);
+  expect(await shows("cellar")).toBe(first.url);
+  expect(await shows("attic")).toBe(second.url);
+});
+
+test("come back to a tab its place doesn't name, the window goes on to its neighbour as it closes elsewhere", async () => {
+  const [first, second, third] = ["b0000next1", "b0000next2", "b0000next3"].map((id) =>
+    tabOf({ id, title: id, url: `https://${id}.test/` }),
+  ) as [TabView, TabView, TabView];
+  const all = [first, second, third];
+  await windowOver([computer("studio", all)], second.id);
+  await act(async () => root?.unmount());
+  root = undefined;
+  const studio = computer("studio", all);
+  const { win } = await windowOver([studio]);
+  expect(win.navigationRequests).toEqual([]);
+  // An agent closes it: on to the next one, not to the first.
+  await act(async () =>
+    studio.run.set(browserService.view, { ...studio.view, tabs: [first, third] } as never),
+  );
+  expect(win.navigationRequests).toEqual([
+    expect.objectContaining({ view: "browse", params: { tab: third.id } }),
+  ]);
+});
+
+test("the tab in front closed elsewhere, the first tab sleeps on: the window never shows it on the way", async () => {
+  const [first, second, third, fourth] = [
+    "b0000pass1",
+    "b0000pass2",
+    "b0000pass3",
+    "b0000pass4",
+  ].map((id) => tabOf({ id, title: id, url: `https://${id}.test/` })) as [
+    TabView,
+    TabView,
+    TabView,
+    TabView,
+  ];
+  const asleep = { ...first, state: { state: "asleep" } } as TabView;
+  const studio = computer("studio", [asleep, second, third, fourth]);
+  await windowOver([studio], second.id);
+  // An agent closes two of its own in a row, before Matter's word of where the window went.
+  for (const tabs of [
+    [asleep, third, fourth],
+    [asleep, fourth],
+  ])
+    await act(async () => studio.run.set(browserService.view, { ...studio.view, tabs } as never));
+  expect(members(studio.run)).not.toContain("wake");
+  expect(document.querySelector<HTMLInputElement>("[aria-label='Address and search']")?.value).toBe(
+    fourth.url,
+  );
+});
+
+test("a window on its way to a tab of its own stays with it as the one it left closes elsewhere", async () => {
+  const [first, second, third, opened] = [
+    "b0000stay1",
+    "b0000stay2",
+    "b0000stay3",
+    "b0000stay4",
+  ].map((id) => tabOf({ id, title: id, url: `https://${id}.test/` })) as [
+    TabView,
+    TabView,
+    TabView,
+    TabView,
+  ];
+  const asleep = { ...first, state: { state: "asleep" } } as TabView;
+  const studio = computer("studio", [asleep, second, third]);
+  let show: (tab: string) => void = () => undefined;
+  const Place = () => {
+    const [tab, setTab] = useState(second.id);
+    show = setTab;
+    return <BrowsePlace params={{ tab }} client={{} as never} />;
+  };
+  const win = testPeers([studio], { views }).window(<Place />, {
+    at: { view: "browse", params: { tab: second.id } },
+  });
+  await draw(webPages().wrap(win.element));
+  const lists = (tabs: TabView[]) =>
+    studio.run.set(browserService.view, { ...studio.view, tabs } as never);
+  // One just opened, which hasn't come yet.
+  await act(async () => show(opened.id));
+  await act(async () => lists([asleep, third]));
+  await act(async () => lists([asleep, third, opened]));
+  // One chosen at the very moment.
+  await act(async () => {
+    show(third.id);
+    lists([asleep, third]);
+  });
+  expect(win.navigationRequests).toEqual([]);
+  expect(members(studio.run)).not.toContain("wake");
 });
 
 test("away, with no window on its computer to draw it, a page on its way says it loads once Browser is open there, and nothing spins", async () => {

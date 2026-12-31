@@ -33,3 +33,8 @@ export function usePresent(run: string | undefined, draws: boolean) {
   }, [atComputer, window, draws, goneCall.run]);
   return hereCall.problem;
 }
+
+/** The tab that was in front last in each computer's Browser (its `On`), for as
+ * long as Matter's page lives: coming back to the tabs, as from History, names
+ * none. */
+export const left = new Map<string | undefined, string>();
