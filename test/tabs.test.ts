@@ -656,6 +656,35 @@ it.effect(
     }),
 );
 
+it.effect(
+  "a tab a phone shows that never came to be drawn is drawn once a window is there again",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* browserRig;
+      const tab = yield* r.tab("https://a.test/");
+      const slept = r.until(tab, ({ page }) => page.state === "asleep");
+      yield* r.browser.present("w0", false);
+      yield* TestClock.adjust(LEFT_MS);
+      yield* slept;
+      const drawn = yield* Deferred.make<void>();
+      const phone = yield* Effect.forkChild(
+        r.browser.watched(tab, Deferred.succeed(drawn, undefined)),
+      );
+      // As one that failed: the window gives it no place.
+      r.core.knobs.shown = false;
+      yield* r.browser.present("w1", true);
+      yield* r.until(tab, (each) => pageOf(each)?.shown === false);
+      yield* r.browser.present("w1", false);
+      yield* TestClock.adjust(LEFT_MS);
+      yield* slept;
+      expect(yield* Deferred.isDone(drawn)).toBe(false);
+      r.core.knobs.shown = true;
+      yield* r.browser.present("w2", true);
+      yield* Deferred.await(drawn);
+      yield* Fiber.interrupt(phone);
+    }),
+);
+
 it.effect("when Browser is full, a page a place draws is never the one put to sleep", () =>
   Effect.gen(function* () {
     const r = yield* browserRig;

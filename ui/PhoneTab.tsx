@@ -156,7 +156,7 @@ export function PhoneTab({
                 />
                 <Acts
                   acts={[
-                    ...acts(tab),
+                    ...acts(tab, view.windows > 0),
                     { label: "Close tab", icon: "close", onSelect: () => onClose(tab.id) },
                   ]}
                 />

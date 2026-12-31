@@ -116,7 +116,9 @@ const watched = <E>(core: Core, tab: string, drawn: Effect.Effect<void, E>) => {
     Stream.map((all) => drawing(all) > 0),
     Stream.changes,
     Stream.filter((there) => there),
-    Stream.runForEach(() => draw),
+    // A page that failed is never shown: the next window starts over.
+    Stream.switchMap(() => Stream.fromEffect(draw)),
+    Stream.runDrain,
   );
   return Effect.acquireUseRelease(
     said([tab]),

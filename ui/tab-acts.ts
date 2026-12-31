@@ -28,7 +28,8 @@ export function useTabActs(client: Pick<QuarkClient, "openExternal">) {
     );
   return {
     problem: failure ?? moving,
-    acts(tab: TabView): readonly TabAct[] {
+    /** `drawn`: a window on its computer draws pages, so one that loads is on its way. */
+    acts(tab: TabView, drawn: boolean): readonly TabAct[] {
       const url = tab.loadFailed?.url ?? tab.url;
       if (url === "about:blank") return [];
       return [
@@ -44,7 +45,7 @@ export function useTabActs(client: Pick<QuarkClient, "openExternal">) {
           icon: "copy",
           onSelect: () => said(navigator.clipboard.writeText(url)),
         },
-        tab.state.state === "loading"
+        drawn && tab.state.state === "loading"
           ? {
               label: "Stop",
               icon: "stop",

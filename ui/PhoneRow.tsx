@@ -23,6 +23,7 @@ export function pageLines(page: { url: string; title: string }) {
 export function PhoneRow({
   tab,
   front,
+  drawn,
   away,
   client,
   onPick,
@@ -30,6 +31,8 @@ export function PhoneRow({
 }: {
   tab: TabView;
   front: boolean;
+  /** A window on its computer draws pages. */
+  drawn: boolean;
   /** Its computer isn't reached: it opens as last read, and takes no act. */
   away: boolean;
   client: Pick<QuarkClient, "openExternal">;
@@ -73,7 +76,7 @@ export function PhoneRow({
         name={title}
         detail={address}
         groups={[
-          acts(tab),
+          acts(tab, drawn),
           [{ label: "Close tab", icon: "close", danger: true, onSelect: onClose }],
         ]}
       />

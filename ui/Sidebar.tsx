@@ -64,6 +64,8 @@ export function groupsOf(
 /** What the list is on a phone beside its tabs: its "…", and what opens an address there. */
 interface OnPhone {
   client: Pick<QuarkClient, "openExternal" | "openSettings">;
+  /** A window on the tabs' computer draws pages. */
+  drawn: boolean;
   /** Why a tab didn't open or close. */
   problem: { message: string } | undefined;
   onHistory(): void;
@@ -277,7 +279,7 @@ function TabsThere({
         front={undefined}
         query={query}
         away={away}
-        phone={phone}
+        phone={phone && { ...phone, drawn: view.windows > 0 }}
         onPick={(id) => navigate("browse", { tab: id })}
         onClose={(id) => void closing.run({ id })}
       />
@@ -338,6 +340,7 @@ function Tabs({
                     key={tab.id}
                     tab={tab}
                     front={tab.id === front}
+                    drawn={phone.drawn}
                     away={away}
                     client={phone.client}
                     onPick={() => {

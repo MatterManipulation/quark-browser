@@ -78,7 +78,13 @@ const list = (
     onPick={none}
     onClose={none}
     onNew={none}
-    phone={{ client: testClient(), problem: undefined, onHistory: none, onNewIn: none }}
+    phone={{
+      client: testClient(),
+      drawn: studio.view.windows > 0,
+      problem: undefined,
+      onHistory: none,
+      onNewIn: none,
+    }}
     {...over}
   />
 );
@@ -378,8 +384,12 @@ test("a page that goes on loading is pictured on a phone once it is usable, and 
   expect(taken()).toBe(2);
 });
 
-test("a page still loading is stopped from a phone where one that loaded is reloaded", async () => {
-  const studio = computer("studio", [tabOf({ state: { state: "loading" } })]);
+test("a page still loading is stopped from a phone where one that loaded, or that no window draws, is reloaded", async () => {
+  const waits = computer("studio", [tabOf({ state: { state: "loading" } })], 0);
+  await draw([waits], page(waits));
+  expect(button("Stop")).toBeUndefined();
+  expect(button("Reload")).toBeDefined();
+  const studio = computer("studio", [tabOf({ state: { state: "loading" } })], 1);
   studio.run.on(browserService.history, () => undefined);
   await draw([studio], page(studio));
   expect(button("Reload")).toBeUndefined();

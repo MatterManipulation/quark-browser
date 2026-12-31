@@ -31,7 +31,7 @@ function Tabs({ place, client }: LayoutProps<typeof views>) {
   const navigate = useNavigate<typeof views>();
   const { picked } = useSidebar();
   const { hold, giveBack } = useNewTabField();
-  const { tabs, profiles } = useLive(browserService.view);
+  const { tabs, profiles, windows } = useLive(browserService.view);
   const opening = useCall(browserService.open);
   const closing = useCall(browserService.close);
   const front = place.view === "browse" ? place.params.tab : undefined;
@@ -54,6 +54,7 @@ function Tabs({ place, client }: LayoutProps<typeof views>) {
       onNew={() => void openNew(tabs.find((tab) => tab.id === front)?.profile)}
       phone={{
         client,
+        drawn: windows > 0,
         problem: opening.problem ?? closing.problem,
         onNewIn: (profile) => void openNew(profile),
         onHistory: () => {
