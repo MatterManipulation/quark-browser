@@ -25,6 +25,7 @@
 - **Back to Browser** from History shows the tab you left, not the first one.
 - A new tab's address bar starts empty. It showed the address of the tab before.
 - **Always allow** for one site no longer closes other agents' cards or stops what they are doing. Only a card asking about that same site closes, and its agent goes on without asking when it tries again.
+- An agent whose card closed because you answered about its site elsewhere is told so, and to try again, not only that the page changed.
 - Agent actions settle faster on the backend clock (waiting for action-triggered XHR/Fetch up to 1 s and a quiet page instead of a fixed in-page timer), avoiding background-tab timer throttling and delayed-dialog stalls, while setup retries if a new tab's revision moves mid-attach and busy network/console pages no longer redraw unrelated UI.
 - A page that swaps its views without loading again no longer grows in memory with each step an agent takes there, nor with each click of yours after an agent's: Browser lets go of what a step touched once it is over.
 - Browser's skill tells an agent how to use Browser on another of your computers.
