@@ -232,11 +232,13 @@ export const browserService = defineService("tabs", {
       ),
     }).fields,
   },
-  /** A window of Browser's says it is open, or that it closed. */
+  /** A window of Browser's says it is open, or that it closed, and whether it
+   * draws pages: one that shows History draws none. */
   present: {
     input: Schema.Struct({
       window: Schema.mutableKey(Schema.String.check(Schema.isPattern(/^w\d{1,6}$/))),
       open: Schema.mutableKey(Schema.Boolean),
+      draws: Schema.mutableKey(Schema.Boolean),
     }).fields,
   },
   /** Ends the tab's waiting passkey request, so its site offers another way. */

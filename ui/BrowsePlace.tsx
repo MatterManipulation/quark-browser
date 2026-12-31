@@ -1,5 +1,5 @@
-// Browser's window: the tabs, the toolbar with the address bar, an agent's
-// bar while one works in the tab, and the page, with what Browser draws over
+// Browser's window: the tabs, the toolbar with the address bar and
+// the agent that has the tab, and the page, with what Browser draws over
 // it. The tabs are in one place: the sidebar, by profile, while it is out,
 // and across the top while it is put away, which Matter's window remembers.
 import { problemOf } from "@matter/sdk";
@@ -35,7 +35,7 @@ import { type Shortcut, shortcutOf } from "../src/shortcuts.js";
 import type { PageSize } from "../src/sizes.js";
 import { noteDestinations, type PageMenu, type TabView } from "../src/view.js";
 import { AddressBar } from "./AddressBar.js";
-import { AgentBar, AgentsElsewhere } from "./AgentBar.js";
+import { AgentChip, ViewLines } from "./AgentChip.js";
 import { AnnotateLayer, NotesTray } from "./Annotate.js";
 import { Downloads } from "./Downloads.js";
 import { pictureName, profileTone, windowName, workingName, zoomStep } from "./format.js";
@@ -59,7 +59,7 @@ import {
 import { cardAway, TabCard } from "./TabCard.js";
 import { TabStrip } from "./TabStrip.js";
 import type { views } from "./views.js";
-import { left, useWindowId } from "./windows.js";
+import { left, usePresent } from "./windows.js";
 
 /** What failed, as the window says it. */
 type Problem = ReturnType<typeof problemOf>;
@@ -80,8 +80,6 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   const cancelDownloadCall = useCall(browserService.cancelDownload);
   const closeCall = useCall(browserService.close);
   const controlCall = useCall(browserService.control);
-  const presentCall = useCall(browserService.present);
-  const goneCall = useCall(browserService.present);
   const editCall = useCall(browserService.edit);
   const editNoteCall = useCall(browserService.editNote);
   const exitFullscreenCall = useCall(browserService.exitFullscreen);
@@ -166,8 +164,6 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
     ),
   );
 
-  const place = { id: useWindowId() };
-
   // Whether the page of the tab in front shows in this window (Matter's word):
   // what happens in a page is this window's to act on only then.
   const [here, setHere] = useState(false);
@@ -184,26 +180,8 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   useHeard(view?.opened, front?.id, here, ({ to }) => navigate("browse", { tab: to }));
   // As in Chrome, the menu goes with the page it was for.
   useEffect(() => setPageMenu(undefined), [front?.id, front?.visit]);
-  // Browser knows which of its windows are open: with none, an agent's tab
-  // opens one, and the pages nobody plays sound in sleep. Said again to a
-  // Browser started since (`started`), which knows nothing of it.
   const run = view?.started;
-  const said = useRef<string>(undefined);
-  // Only a window that draws pages counts: one away from the computer draws
-  // none, so it says nothing, and an agent's call there still opens one.
-  useEffect(() => {
-    if (!atComputer || !run || presentCall.busy || said.current === run) return;
-    said.current = run;
-    void presentCall.run({ window: place.id, open: true });
-  }, [atComputer, place.id, run, presentCall.busy, presentCall.run]);
-  // A handle of its own lets the closing word pass one still on its way.
-  useEffect(() => {
-    if (!atComputer) return;
-    const window = place.id;
-    return () => {
-      void goneCall.run({ window, open: false });
-    };
-  }, [atComputer, place.id, goneCall.run]);
+  const presentProblem = usePresent(run, true);
   const variables = useMatterVariables();
   // The windows' colour, which pictures of a page with no background of its own are taken over.
   const backdrop = /^#[0-9a-f]{6}$/i.test(variables["--matter-window"] ?? "")
@@ -228,6 +206,14 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
       void exitFullscreenCall.run({ id: was, press: false }).catch(() => undefined);
     inFullscreen.current = fullscreen ? front?.id : undefined;
   }, [front?.id, fullscreen, exitFullscreenCall.run]);
+  // So does leaving every tab, for History.
+  useEffect(
+    () => () => {
+      const id = inFullscreen.current;
+      if (id) void exitFullscreenCall.run({ id, press: false }).catch(() => undefined);
+    },
+    [exitFullscreenCall.run],
+  );
 
   const failed = useCallback((error: unknown) => {
     const problem = problemOf(error);
@@ -549,6 +535,17 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
                 ) : undefined
               }
             />
+            {front && (
+              <AgentChip
+                // Made anew, so its log closes, for another tab and as the page fills the window.
+                key={fullscreen ? "fullscreen" : front.id}
+                tab={front}
+                view={shownView}
+                narrow={narrow}
+                onTakeOver={() => call(controlCall.run({ id: front.id, change: "take" }))}
+                onResume={() => call(controlCall.run({ id: front.id, change: "resume" }))}
+              />
+            )}
             {atComputer && (front?.size || front?.sizeUnsure) && (
               <SizeChip size={front.size} anchor={sizeAnchor} groups={sizes} />
             )}
@@ -604,15 +601,7 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
             </div>
           </div>
         </OverPageContext.Provider>
-        {front && (
-          <AgentBar
-            tab={front}
-            view={shownView}
-            onTakeOver={() => call(controlCall.run({ id: front.id, change: "take" }))}
-            onResume={() => call(controlCall.run({ id: front.id, change: "resume" }))}
-          />
-        )}
-        <AgentsElsewhere tabs={tabs} front={front?.id} onShow={show} />
+        {front && shownView && <ViewLines tab={front} view={shownView} />}
         <ProblemNotice
           problem={[
             markNoteCall.problem,
@@ -622,7 +611,7 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
             cancelDownloadCall.problem,
             closeCall.problem,
             controlCall.problem,
-            presentCall.problem,
+            presentProblem,
             editCall.problem,
             editNoteCall.problem,
             exitFullscreenCall.problem,

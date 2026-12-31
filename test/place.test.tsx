@@ -11,6 +11,7 @@ import type { Download, Profile } from "../src/model.js";
 import { browserService } from "../src/service.js";
 import type { BrowserView, TabView } from "../src/view.js";
 import { BrowsePlace } from "../ui/BrowsePlace.js";
+import { HistoryPlace } from "../ui/HistoryPlace.js";
 import { MiniPlace } from "../ui/MiniPlace.js";
 import { Sidebar } from "../ui/Sidebar.js";
 import { TabGluon } from "../ui/TabGluon.js";
@@ -70,7 +71,11 @@ test("only a window that draws pages says it is open: one away from Browser's co
   const at = computer("studio", [tabOf()]);
   await windowOver([at]);
   expect(at.run.calls.filter((call) => call.member === "present")).toEqual([
-    { service: "tabs", member: "present", input: expect.objectContaining({ open: true }) },
+    {
+      service: "tabs",
+      member: "present",
+      input: expect.objectContaining({ open: true, draws: true }),
+    },
   ]);
 });
 
@@ -288,25 +293,58 @@ test("away, a tab held in another quark, and the mini player, say in one line wh
   expect(document.querySelectorAll(".browser-card p")).toHaveLength(1);
 });
 
-test("away, who works in the tab is said once, from Browser's own word that it acts, with Take over", async () => {
-  const driven = (agentAt?: "acting") =>
-    tabOf({
-      driver: { kind: "agent", agent: CLAUDE } as TabView["driver"],
-      ...(agentAt ? { agentAt } : {}),
-    });
-  // The page's place and the agent's bar over it (the tab's own mark aside).
-  const said = () =>
-    [...document.querySelectorAll(".browser-card, .browser-agentbar")]
-      .map((part) => part.textContent ?? "")
-      .join("")
-      .split("is working here").length;
-  await windowOver([{ ...computer("studio", [driven()], 1), here: false }]);
-  expect(said() - 1).toBe(0);
-  await windowOver([{ ...computer("studio", [driven("acting")], 1), here: false }]);
-  expect(said() - 1).toBe(1);
-  expect(
-    [...document.querySelectorAll("button")].some((button) => button.textContent === "Take over"),
-  ).toBe(true);
+test("an agent's name and Take over are beside the address for as long as it has the tab, and no line takes room over the page", async () => {
+  const claude = { kind: "agent", agent: CLAUDE } as TabView["driver"];
+  const away = tabOf({ id: "bother0001", driver: claude, agentAt: "acting" });
+  // What stands between the toolbar and the page: whatever does moves the page as it comes and goes.
+  const between = () => {
+    const parts = [...(document.querySelector(".browser-main")?.children ?? [])];
+    const at = (name: string) => parts.findIndex((part) => part.classList.contains(name));
+    return parts.slice(at("browser-toolbar") + 1, at("browser-stage")).length;
+  };
+  // With no layout here the toolbar is narrow: the agent's mark without its name.
+  const chip = () =>
+    document.querySelector(".browser-toolbar [aria-label='Agent in this tab']")?.textContent;
+  for (const here of [true, false]) {
+    const shown = (...tabs: TabView[]) =>
+      windowOver([{ ...computer("studio", tabs, 1), here }], tabs[0]?.id);
+    await shown(tabOf({ handle: "h-cart", driver: claude, agentAt: "acting" }), away);
+    expect([chip(), between()]).toEqual(["Take over", 0]);
+    await shown(tabOf({ handle: "h-cart", driver: claude }), away);
+    expect([chip(), between()]).toEqual(["Take over", 0]);
+    await shown(tabOf({ handle: "h-cart", driver: { kind: "person", from: CLAUDE } }), away);
+    expect([chip(), between()]).toEqual(["Resume", 0]);
+    // The person's own page in front: an agent at work behind it is the tab list's to say.
+    await shown(tabOf({ handle: "h-cart" }), away);
+    expect([chip(), between()]).toEqual([undefined, 0]);
+  }
+});
+
+test("an agent's log closes as its page fills the window, and stays closed after", async () => {
+  const shown = (fullscreen: boolean) =>
+    windowOver([
+      computer(
+        "studio",
+        [
+          tabOf({
+            handle: "h-cart",
+            driver: { kind: "agent", agent: CLAUDE },
+            log: [{ at: 1, text: "Pressed Play" }],
+            ...(fullscreen ? { fullscreen } : {}),
+          }),
+        ],
+        1,
+      ),
+    ]);
+  const expanded = () =>
+    document.querySelector(".browser-agent-who")?.getAttribute("aria-expanded");
+  await shown(false);
+  await act(async () => document.querySelector<HTMLElement>(".browser-agent-who")?.click());
+  expect(expanded()).toBe("true");
+  await shown(true);
+  expect(expanded()).toBe("false");
+  await shown(false);
+  expect(expanded()).toBe("false");
 });
 
 const report: Download = {
@@ -720,4 +758,44 @@ test("a computer whose Browser is still starting waits, with no list and no new 
   expect([...nav().querySelectorAll("[role=status]")].map((each) => each.textContent)).toEqual([
     "Can't reach tower now.",
   ]);
+});
+
+test("History says it is open, drawing no page, that it closed, and says it again to a Browser started since", async () => {
+  const history = (studio: Parameters<typeof testPeers>[0][number]) =>
+    draw(
+      testPeers([studio], { views }).window(
+        <HistoryPlace params={{}} client={testClient()} close={undefined} />,
+        { at: { view: "history", params: {} } },
+      ).element,
+    );
+  const away = { ...computer("studio", [tabOf()]), here: false };
+  await history(away);
+  expect(members(away.run)).not.toContain("present");
+  await act(async () => root?.unmount());
+  root = undefined;
+  const at = computer("studio", [tabOf()]);
+  const said = () =>
+    at.run.calls.filter((call) => call.member === "present").map((call) => call.input);
+  await history(at);
+  const window = expect.stringMatching(/^w\d+$/);
+  expect(said()).toEqual([{ window, open: true, draws: false }]);
+  await act(async () => at.run.set(browserService.view, { ...at.view, started: "run-2" } as never));
+  expect(said()).toEqual([
+    { window, open: true, draws: false },
+    { window, open: true, draws: false },
+  ]);
+  await act(async () => root?.unmount());
+  root = undefined;
+  expect(said().at(-1)).toEqual({ window, open: false, draws: false });
+});
+
+test("a page's full screen ends as the person leaves the tabs, as for History", async () => {
+  const page = tabOf({ fullscreen: true, handle: "h-cart" });
+  const studio = computer("studio", [page]);
+  await windowOver([studio]);
+  const ended = () => studio.run.calls.filter((call) => call.member === "exitFullscreen");
+  expect(ended()).toEqual([]);
+  await act(async () => root?.unmount());
+  root = undefined;
+  expect(ended().map((call) => call.input)).toEqual([{ id: page.id, press: false }]);
 });
