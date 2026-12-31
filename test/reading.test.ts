@@ -1,6 +1,6 @@
 // How an agent reads a page: Matter's outline into short refs, a small first
 // view, a subtree, the text or the whole tree in pages, and what changed.
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { Line } from "../src/outline.js";
 import {
   changes,
@@ -280,4 +280,27 @@ test("a long line is cut between words, never inside a word or a link, a footnot
     expect(piece.split("[linked").length).toBe(piece.split(/\]\(e\d+\)/).length);
   }
   expect(read.join(" ")).toBe(words);
+});
+
+test("a very long line is cut without looking through all the rest of it at each cut", () => {
+  const looked: number[] = [];
+  const matchAll = vi.spyOn(String.prototype, "matchAll").mockImplementation(function (
+    this: string,
+    pattern: RegExp,
+  ) {
+    looked.push(this.length);
+    return RegExp.prototype[Symbol.matchAll].call(pattern, this);
+  });
+  const log = "value [ here ".repeat(500).trim();
+  const link = { node: 7, name: "w".repeat(200) };
+  const lines: Line[] = [
+    { depth: 0, role: "text", label: JSON.stringify(log) },
+    { depth: 0, role: "text", label: '"linked"', parts: ["a ".repeat(230), link, " and on"] },
+  ];
+  const read = firstView(lines, pageRefs().page("p"), 100_000).lines;
+  matchAll.mockRestore();
+  expect(Math.max(...looked)).toBeLessThanOrEqual(1_000);
+  expect(read.join(" ")).toContain(log);
+  // A link over the cut stays whole.
+  expect(read.at(-1)).toBe(`[${link.name}](e1) and on`);
 });

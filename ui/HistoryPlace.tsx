@@ -41,14 +41,13 @@ interface Listing {
 
 export function HistoryPlace({ params }: PlaceProps<typeof views, "history">) {
   const navigate = useNavigate<typeof views>();
-  const view = useLive(browserService.view);
+  const profiles = useLive(browserService.view, (view) => view.profiles) ?? [];
   const forgetPageCall = useCall(browserService.forgetPage);
   const openCall = useCall(browserService.open);
   const pagesCall = useCall(browserService.pages);
   const [query, setQuery] = useState("");
   const [problem, setProblem] = useState<Problem | undefined>();
   useWindowName("History");
-  const profiles = view?.profiles ?? [];
   const profile =
     profiles.find((each) => each.id === params.profile) ?? profiles.find((each) => each.default);
 

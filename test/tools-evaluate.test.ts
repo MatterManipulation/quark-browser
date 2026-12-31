@@ -41,7 +41,12 @@ it.effect(
       expect(yield* through(run(r, own, tab))).toBe('{"title":"Changed","links":3}');
       // The page's own world: no context of Browser's, the value by value, a promise awaited.
       expect(scriptsSent(r).map((each) => each.params)).toEqual([
-        { expression: SCRIPT, returnByValue: true, awaitPromise: true },
+        {
+          expression: SCRIPT,
+          returnByValue: true,
+          awaitPromise: true,
+          objectGroup: expect.any(String),
+        },
       ]);
       expect((yield* r.browser.tab(tab)).log.at(-1)?.text).toBe("Ran a script");
       // A value JSON can't hold is said in words.

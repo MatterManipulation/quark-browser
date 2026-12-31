@@ -57,6 +57,7 @@ const makeSurface = (handle: WebHandle, record: PageRecord) =>
       changes: yield* FiberSet.make(),
       settingUp: yield* FiberHandle.make(),
       going: yield* FiberHandle.make(),
+      learning: yield* FiberHandle.make(),
       cards: yield* FiberMap.make<string>(),
       happened: yield* Effect.acquireRelease(PubSub.sliding<Happening>(64), PubSub.shutdown),
       applying: yield* Semaphore.make(1),
