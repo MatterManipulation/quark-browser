@@ -12,7 +12,7 @@ import type { SearchEngine } from "../src/model.js";
 import { browserService, settings } from "../src/service.js";
 import type { TabView } from "../src/view.js";
 import { AddressBar } from "./AddressBar.js";
-import { AgentBar } from "./AgentBar.js";
+import { AgentChip, ViewLines } from "./AgentChip.js";
 import { Icon } from "./icons.js";
 import { useAwayPlace } from "./LocalView.js";
 import { OverPageContext } from "./over.js";
@@ -191,7 +191,7 @@ function PreviewState({
   );
 }
 
-/** A held tab as it is drawn: its chrome, the agent's bar, and its page. */
+/** A held tab as it is drawn: its chrome, who works in it, and its page. */
 export function HeldTab({
   tab,
   client,
@@ -268,6 +268,12 @@ export function HeldTab({
           }}
           onSwitch={on.openInBrowser}
         />
+        <AgentChip
+          tab={tab}
+          view={view}
+          onTakeOver={() => on.control("take")}
+          onResume={() => on.control("resume")}
+        />
         {!framed && (
           <Tooltip label="Open in Browser">
             <Button
@@ -279,12 +285,7 @@ export function HeldTab({
           </Tooltip>
         )}
       </div>
-      <AgentBar
-        tab={tab}
-        view={view}
-        onTakeOver={() => on.control("take")}
-        onResume={() => on.control("resume")}
-      />
+      {view && <ViewLines tab={tab} view={view} />}
       <Stage
         tabs={[tab]}
         front={tab}
