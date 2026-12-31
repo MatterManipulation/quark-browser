@@ -73,26 +73,23 @@ const picture = (inner: Inner, at: At, area?: WebRect) =>
     Effect.map((shot) => picturedOf(shot, area?.width ?? shot.width)),
   );
 
-/** The page's outline as `options` asks, or `none` of it: while the page's own
- * dialog waits, the dialog is what there is, and a read gone on in has its
- * lines. Matter still says then whether the page is the one Browser means. */
-const read = (at: At, options: WebSnapshotOptions, none: boolean) =>
-  none
-    ? metrics(at.link).pipe(
-        Effect.map((viewport) => ({
-          lines: [],
-          leftOut: { lines: 0, offscreen: 0 },
-          frames: undefined,
-          viewport,
-        })),
-      )
-    : outline(at.link, {
-        maxChars: PAGE_LIMITS.outlineChars,
-        ...(options.scope !== undefined ? { scope: options.scope } : {}),
-        ...(options.interactive ? { interactive: true } : {}),
-        ...(options.viewport ? { viewport: true } : {}),
-        ...(options.boxes ? { boxes: true } : {}),
-      });
+const NONE = { lines: [], leftOut: { lines: 0, offscreen: 0 }, frames: undefined };
+/** The page's outline as `options` asks, or none of it: while the page's own
+ * dialog `waiting`, the dialog is what there is, as the page itself, its size
+ * even, answers nothing until then; and a read `goneOn` in has its lines, but
+ * Matter still says whether the page is the one Browser means. */
+const read = (at: At, options: WebSnapshotOptions, waiting: boolean, goneOn: boolean) =>
+  waiting
+    ? Effect.succeed({ ...NONE, viewport: { width: 0, height: 0, scrollX: 0, scrollY: 0 } })
+    : goneOn
+      ? metrics(at.link).pipe(Effect.map((viewport) => ({ ...NONE, viewport })))
+      : outline(at.link, {
+          maxChars: PAGE_LIMITS.outlineChars,
+          ...(options.scope !== undefined ? { scope: options.scope } : {}),
+          ...(options.interactive ? { interactive: true } : {}),
+          ...(options.viewport ? { viewport: true } : {}),
+          ...(options.boxes ? { boxes: true } : {}),
+        });
 
 /** A read of a page, for an agent. */
 export const snapshot = (
@@ -110,7 +107,7 @@ export const snapshot = (
           : undefined;
       const [page, shot] = yield* Effect.all(
         [
-          read(at, options, !!dialog || !!goOn),
+          read(at, options, !!dialog, !!goOn),
           options.screenshot ? captureRaw(inner, at) : Effect.succeed(undefined),
         ],
         { concurrency: 2 },

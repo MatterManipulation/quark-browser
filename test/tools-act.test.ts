@@ -288,6 +288,14 @@ it.effect(
       );
       next = opens("alert", "Saved");
       expect(yield* click()).toBe('An alert dialog opened: "Saved". Answer it with dialog.');
+      // Nor does a look: the page answers nothing, its size even, until then.
+      const before = r.core.knobs.instead;
+      r.core.knobs.instead = ({ method }) =>
+        method === "Page.handleJavaScriptDialog" ? undefined : Effect.never;
+      expect(yield* r.calling(own, r.tools.snapshot({ tab }))).toContain(
+        'alert dialog waits: "Saved". Answer it with dialog.',
+      );
+      r.core.knobs.instead = before;
       // A picture waits for nothing: the dialog holds the page, said at once.
       const refused = yield* Effect.flip(r.calling(own, r.tools.snapshot({ tab, image: true })));
       expect(refused).toMatchObject({
