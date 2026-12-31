@@ -65,7 +65,16 @@ export const enable = Effect.fn(function* (
   yield* Effect.all(
     [
       link.send("Page.enable"),
-      link.send("Runtime.enable"),
+      // Where a log was made is all Browser reads of its stack (`consoleCalled`);
+      // the page's own errors keep theirs. Refused until the domain is on.
+      link.send("Runtime.enable").pipe(
+        Effect.andThen(
+          link
+            .send("Runtime.setMaxCallStackSizeToCapture", { size: 1 })
+            // An experimental command: a Chromium without it only sends more.
+            .pipe(Effect.catchIf(commandFailed, () => Effect.void)),
+        ),
+      ),
       link.send("Network.enable", UNKEPT),
       needsWhite
         ? link
@@ -107,6 +116,12 @@ export const enable = Effect.fn(function* (
  * focus stays theirs. Any other page rests while nobody sees it, as in Chrome. */
 export const attend = (link: Link) =>
   link.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+
+/** Has the page let go of every object its console events named: Browser
+ * keeps their words alone. Chromium's own last 1,000 messages stay, and what
+ * the person's DevTools holds. */
+export const letGo = (link: Link) =>
+  link.send("Runtime.releaseObjectGroup", { objectGroup: "console" });
 
 /** One frame's tree and the iframe element that holds it, when its document
  * is in this page's process; nothing for a frame Chromium won't read here. */

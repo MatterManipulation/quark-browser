@@ -13,8 +13,14 @@ import * as FiberMap from "effect/FiberMap";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { heard as mirrored, needsNothing, newDocument, newGuest } from "../devtools/mirror.js";
-import { whereabouts } from "../devtools/reads.js";
+import {
+  holdsObjects,
+  heard as mirrored,
+  needsNothing,
+  newDocument,
+  newGuest,
+} from "../devtools/mirror.js";
+import { letGo, whereabouts } from "../devtools/reads.js";
 import { contentQuiet } from "../devtools/steps.js";
 import { menuOf } from "../menu.js";
 import { downloadBy, driverAfter } from "../policy.js";
@@ -35,6 +41,8 @@ import { coming, endChanges, endDrive, type PageRecord, type Surface } from "./s
 
 /** New tabs one page may ask for in a stretch of time; past that it is refused. */
 const OPENS = { count: 5, perMs: 10_000 };
+/** How long a page may go on logging objects before it lets go of them all. */
+const LOGGED_HELD = "1 second";
 /** A page that moved to another address in its document is read once it is
  * done moving (one can at every step of a scroll), and again later: apps name
  * what they show a moment after they move, and nothing says so. */
@@ -301,6 +309,30 @@ const downloading = (inner: Inner, surface: Surface | undefined, download: CoreD
     });
   });
 
+/** Has the page let go of the objects it logged, a moment after the first, so
+ * once for all that came with it; one at a time. A page that is busy answers
+ * late or never, and Matter takes nothing more from Browser while it waits for
+ * a command taken back to end: so this is nobody's to interrupt. */
+const lettingGo = (inner: Inner, surface: Surface) =>
+  Effect.gen(function* () {
+    const time = Symbol();
+    const { lettingGo: now } = yield* Ref.updateAndGet(surface.mirror, (mirror) =>
+      mirror.lettingGo ? mirror : { ...mirror, lettingGo: time },
+    );
+    if (now !== time) return;
+    yield* Effect.sleep(LOGGED_HELD).pipe(
+      Effect.andThen(letGo(ownLink(inner, surface, ""))),
+      Effect.exit,
+      Effect.andThen(
+        Ref.update(surface.mirror, (mirror) => {
+          const { lettingGo, ...rest } = mirror;
+          return lettingGo === time ? rest : mirror;
+        }),
+      ),
+      Effect.forkDetach,
+    );
+  });
+
 const devtools = (inner: Inner, surface: Surface, event: Extract<WebEvent, { type: "cdp" }>) =>
   Effect.gen(function* () {
     if (event.dropped) return;
@@ -309,6 +341,7 @@ const devtools = (inner: Inner, surface: Surface, event: Extract<WebEvent, { typ
     // High-frequency events (network, console) update only `surface.mirror`;
     // `surface.record` is notified only when dialog, passkey, or fullscreen changes.
     yield* updateMirror(surface, (mirror) => mirrored(mirror, event.method, params, now));
+    if (holdsObjects(event.method, params)) yield* lettingGo(inner, surface);
     // The page moved in the same document (its script's history, a fragment),
     // which Matter commits nothing for and no load follows.
     if (event.method === "Page.navigatedWithinDocument") {
