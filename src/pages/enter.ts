@@ -22,6 +22,7 @@ import * as Result from "effect/Result";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { siteName } from "../addresses.js";
 import type { Link, LinkFailure } from "../devtools/link.js";
+import { attend } from "../devtools/reads.js";
 import { AgentGone, NotShown, PageChanged, SurfaceGone } from "../failures.js";
 import {
   agentEnded,
@@ -33,7 +34,7 @@ import {
   ownTakes,
 } from "./authority.js";
 import { askEach, askSite, type Consent, consent, keep, needsToOpen } from "./consent.js";
-import { apply, configure, type Inner, linkTo, need, setUpIfNeeded } from "./inner.js";
+import { apply, change, configure, type Inner, linkTo, need, setUpIfNeeded } from "./inner.js";
 import type { AgentActor, OwnActor } from "./model.js";
 import { syncCards } from "./requests.js";
 import { during, endDrive, type PageRecord, type Surface, until } from "./surface.js";
@@ -122,6 +123,24 @@ const found = (inner: Inner, surface: Surface) =>
       };
     }),
   );
+
+/** How long a page that rested is given to draw what it put off. */
+const CATCH_UP_MS = 100;
+
+/** Has the page think it is seen before anything of an agent's reaches it, and
+ * from then on. Its answer isn't waited for: a page's commands go in order,
+ * and one its dialog or its own script holds answers late or never. */
+const attended = (inner: Inner, surface: Surface) =>
+  Effect.gen(function* () {
+    if ((yield* SubscriptionRef.get(surface.record)).attended) return;
+    const { link } = yield* found(inner, surface);
+    yield* attend(link).pipe(
+      Effect.andThen(change(surface, (record) => ({ ...record, attended: true }))),
+      Effect.exit,
+      Effect.forkDetach({ startImmediately: true }),
+    );
+    yield* Effect.sleep(CATCH_UP_MS);
+  });
 
 /** After a take that changed who drives: everything that stood on the page
  * before ends, and the page's own requests go to the person or wait. */
@@ -242,6 +261,7 @@ export const agentReads = <A, E, R>(
       moved(
         ready(inner, surface).pipe(
           Effect.andThen(present),
+          Effect.andThen(attended(inner, surface)),
           Effect.andThen(found(inner, surface)),
           Effect.flatMap(work),
         ),
@@ -292,6 +312,7 @@ export const agentChanges = <A, E, R>(
           const stood = yield* SubscriptionRef.get(surface.record);
           const [answers, agents] = yield* now;
           yield* Effect.fromResult(agentGoesOn(stood, agent, intent, pass, answers, agents));
+          yield* attended(inner, surface);
           // An agent's change goes to the document it was decided for, no other.
           return yield* changing(
             inner,

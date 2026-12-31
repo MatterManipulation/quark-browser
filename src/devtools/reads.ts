@@ -39,9 +39,6 @@ const UNKEPT = { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSiz
  * The page's DevTools domains, enabled once for each guest, and every change
  * Browser makes to what a page's own scripts see; nothing else of theirs is
  * Browser's. Each script runs in every document before the page's own.
- * - Focus emulation: `document.hasFocus()` is true whatever window has
- *   focus, so an agent's typing reaches the page while the person's focus
- *   stays theirs.
  * - User agent and client hints (IDENTITY, `chromeIdentity`): Chrome's
  *   brand, not the app's, as sites expect of the person's browser.
  * - CHROME_GLOBALS: `window.chrome`'s app, csi and loadTimes, which
@@ -70,7 +67,6 @@ export const enable = Effect.fn(function* (
       link.send("Page.enable"),
       link.send("Runtime.enable"),
       link.send("Network.enable", UNKEPT),
-      link.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
       needsWhite
         ? link
             .send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
@@ -105,6 +101,12 @@ export const enable = Effect.fn(function* (
   if (identity) yield* link.send("Emulation.setUserAgentOverride", identity);
   return identity;
 });
+
+/** Has the page think it is seen and has focus, whatever Matter's windows
+ * show, so an agent's typing reaches it, and it draws, while the person's
+ * focus stays theirs. Any other page rests while nobody sees it, as in Chrome. */
+export const attend = (link: Link) =>
+  link.send("Emulation.setFocusEmulationEnabled", { enabled: true });
 
 /** One frame's tree and the iframe element that holds it, when its document
  * is in this page's process; nothing for a frame Chromium won't read here. */
