@@ -47,6 +47,8 @@ export interface Facts {
   readonly url: string;
   readonly title: string;
   readonly loading: boolean;
+  /** It still loads, and is read and acted on as it is (`USABLE`). */
+  readonly usable?: true;
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
   readonly favicon?: string;
@@ -57,10 +59,12 @@ export interface Facts {
 }
 
 /** Whether the guest a window draws is set up: its DevTools domains on, its
- * directives applied, and where it was meant to go asked for. */
+ * directives applied, and where it was meant to go asked for. `asked`: only
+ * that server's answer is still to come, which the person needn't wait for to
+ * go elsewhere or stop. */
 export type Setup =
   | { readonly state: "none" }
-  | { readonly state: "running" }
+  | { readonly state: "running"; readonly asked?: true }
   | { readonly state: "ready" }
   | { readonly state: "failed"; readonly failure: LinkFailure };
 
@@ -84,6 +88,9 @@ export interface PageRecord {
   /** Where the page goes once its guest is set up, until it commits there
    * (or fails to): a guest drawn anew meanwhile goes there too. */
   readonly pending?: string;
+  /** The page thinks it is seen and has focus (`attend`), as an agent has been
+   * at work here. */
+  readonly attended?: boolean;
   /** The page's requests Matter holds for an answer, oldest first. */
   readonly asks: readonly WebRequestOfPage[];
   /** When the page asked for each of its latest new tabs. */
@@ -133,6 +140,9 @@ export interface Surface {
   readonly settingUp: FiberHandle.FiberHandle;
   /** The person's navigation the page is carrying out: the latest alone. */
   readonly going: FiberHandle.FiberHandle;
+  /** The read of where the page is after it commits, or moves in its document:
+   * the latest alone, so an earlier one never puts back where it was. */
+  readonly learning: FiberHandle.FiberHandle;
   /** The cards of the page's own requests, by request. */
   readonly cards: FiberMap.FiberMap<string>;
   readonly happened: PubSub.PubSub<Happening>;
@@ -151,6 +161,9 @@ export const laidOutAt = (record: PageRecord, size: PageSize | undefined): PageR
   const { size: _size, ...rest } = record;
   return size ? { ...rest, size } : rest;
 };
+
+/** Whether a page is still to come: it loads, and isn't `usable` yet. */
+export const coming = (page: Pick<Facts, "loading" | "usable">) => page.loading && !page.usable;
 
 /** The record once `holds` is true of it. */
 export const until = (surface: Surface, holds: (record: PageRecord) => boolean) =>
@@ -228,6 +241,7 @@ export function stateOf(record: PageRecord, denied: (url: string) => boolean): P
     title: facts.title,
     ...(facts.favicon ? { favicon: facts.favicon } : {}),
     loading: facts.loading,
+    ...(facts.usable ? { usable: true as const } : {}),
     canGoBack: facts.canGoBack,
     canGoForward: facts.canGoForward,
     zoom: core?.zoom ?? 1,

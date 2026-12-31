@@ -76,8 +76,8 @@ export class AgentGone extends CodedError<AgentGone>()("AGENT_GONE", {
 /** What the call stood on moved while it waited or worked: the page's
  * document, who drives it, or the person's answers. */
 export class PageChanged extends CodedError<PageChanged>()("WEB_PAGE_CHANGED", {
-  message: "The page changed meanwhile.",
-  agentGuidance: "Take a snapshot of the page as it is now.",
+  message: "The page, or what the person allows on its site, changed meanwhile.",
+  agentGuidance: "If it isn't open yet, open it again; else take a snapshot of it as it is now.",
 }) {}
 
 /** The tab closed, as a tab closed while its page was made does. */

@@ -100,6 +100,8 @@ test("the network log keeps each request's end, its address without its query, b
     request("2"),
     ["Network.responseReceived", { requestId: "1", response: { status: 404 } }],
     ["Network.loadingFailed", { requestId: "2", errorText: "net::ERR_FAILED" }],
+    // Its answer's body broke off: it goes, logged once.
+    ["Network.loadingFailed", { requestId: "1", errorText: "net::ERR_ABORTED" }],
     // One whose start wasn't heard isn't logged.
     ["Network.responseReceived", { requestId: "9", response: { status: 200 } }],
   ]);

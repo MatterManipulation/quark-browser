@@ -37,6 +37,8 @@ interface FakePage {
   url: string;
   history: string[];
   index: number;
+  /** What its history calls an address, when not its host. */
+  titles?: Record<string, string>;
   documents: number;
   directives: WebDirectives;
   /** What was done to the page: clicks on nodes, text typed. */
@@ -75,6 +77,8 @@ interface FakePage {
     aimed: number;
     judging: "press" | "move";
     answers: (true | number)[];
+    /** The operation whose word ends it. */
+    name?: unknown;
   };
 }
 
@@ -211,14 +215,26 @@ export function fakeCore() {
     // state, which a page that loads again no longer says crashed.
     const { crashed: _crashed, ...was } = page.state;
     page.state = { ...was, document, revision: `r${++revisions}` };
+    const says = (method: string, params = {}) => emit({ type: "cdp", handle, method, params });
+    // DevTools' own word comes another way than Matter's, and may come first.
+    says("Page.frameNavigated", { frame: { id: "main", url } });
     emit({ type: "navigation", handle, phase: "commit", url, document });
     emit({ type: "state", state: structuredClone(page.state) });
     // Its script sends it on to another site before it has loaded, which
     // goes only where the directives let it.
     if (url.endsWith("/later")) return wander(handle, knobs.redirectsTo);
-    // A page that never finishes loading.
+    // A page whose document never comes whole: a stream.
     if (url.endsWith("/slow")) return;
-    emit({ type: "cdp", handle, method: "Page.loadEventFired", params: {} });
+    // Its connection dropped midway: it stops, with no load event.
+    if (url.endsWith("/dropped")) return says("Page.frameStoppedLoading", { frameId: "main" });
+    says("Page.domContentEventFired");
+    // A frame of its own stops, and a picture of its never answers.
+    if (url.endsWith("/picture")) {
+      says("Network.requestWillBeSent", { requestId: "picture", type: "Image", request: { url } });
+      return says("Page.frameStoppedLoading", { frameId: "inner" });
+    }
+    says("Page.loadEventFired");
+    says("Page.frameStoppedLoading", { frameId: "main" });
   };
   const load = (handle: WebHandle, url: string) => {
     const page = need(handle);
@@ -308,6 +324,16 @@ export function fakeCore() {
     emit({ type: "navigation", handle, phase: "start", url });
     // A page that never comes: nothing commits.
     if (url.endsWith("/never")) return { frameId: "main" };
+    // Its server answers with no page (204): the one shown stays.
+    if (url.endsWith("/nothing")) {
+      emit({
+        type: "cdp",
+        handle,
+        method: "Page.frameStoppedLoading",
+        params: { frameId: "main" },
+      });
+      return { frameId: "main", errorText: "net::ERR_ABORTED" };
+    }
     // Its server sends it on to another site, which goes only where the directives let it.
     if (url.endsWith("/moved")) wander(handle, knobs.redirectsTo);
     else load(handle, url);
@@ -335,6 +361,7 @@ export function fakeCore() {
           aimed: over ?? node,
           judging: args[3].value === "move" ? "move" : "press",
           answers: [],
+          name: args[4]?.value,
         };
       return "ok";
     }
@@ -426,7 +453,11 @@ export function fakeCore() {
       case "Page.getNavigationHistory":
         return {
           currentIndex: page.index,
-          entries: page.history.map((url, id) => ({ id, url, title: new URL(url).host })),
+          entries: page.history.map((url, id) => ({
+            id,
+            url,
+            title: page.titles?.[url] ?? new URL(url).host,
+          })),
         };
       case "Page.navigateToHistoryEntry":
         page.index = Number(params.entryId);
@@ -492,6 +523,13 @@ export function fakeCore() {
         return { backendNodeId: nodeAt({ x: Number(params.x), y: Number(params.y) }) };
       case "Runtime.evaluate": {
         const expression = String(params.expression);
+        // An operation's word that its landing watch is over: its own, when it names one.
+        if (expression.includes("browser.landed")) {
+          const name = /\("([^"]*)"\)$/.exec(expression)?.[1];
+          if (name === undefined || name === page.landing?.name) delete page.landing;
+          return { result: {} };
+        }
+        if (expression.includes("browser.content")) return { result: { value: true } };
         if (expression.includes("browser.quiet"))
           return {
             result: {
@@ -636,8 +674,8 @@ export function fakeCore() {
                   audible: false,
                 },
                 url: "",
-                history: [],
-                index: -1,
+                history: ["about:blank"],
+                index: 0,
                 documents: 0,
                 directives: {},
                 clicked: [],
@@ -788,8 +826,8 @@ export function fakeCore() {
       const page = need(handle);
       change(handle, { attached: false, document: undefined }, true);
       page.url = "";
-      page.history = [];
-      page.index = -1;
+      page.history = ["about:blank"];
+      page.index = 0;
       draw(handle);
     },
     /** Matter's word on the surface changes (its sound, its crash). */

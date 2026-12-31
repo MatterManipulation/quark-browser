@@ -41,7 +41,13 @@ export const runScript = Effect.fn(function* (
   ms: number,
   end: Effect.Effect<void>,
 ) {
-  const params = { expression: script, returnByValue: true, awaitPromise: true };
+  // What it throws is an object of the page's too, whatever it answers.
+  const params = {
+    expression: script,
+    returnByValue: true,
+    awaitPromise: true,
+    objectGroup: link.objects,
+  };
   const run = link.send<Evaluated>("Runtime.evaluate", params).pipe(
     Effect.flatMap((classic) => {
       const failure = classic.exceptionDetails;

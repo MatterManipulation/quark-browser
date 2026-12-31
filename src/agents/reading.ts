@@ -22,12 +22,12 @@ import {
 } from "../reading.js";
 import {
   current,
+  goesOnIn,
   handleOf,
   type Inner,
   loaded,
   nodeOf,
   read,
-  viewedAs,
   who,
   written,
 } from "./inner.js";
@@ -51,7 +51,7 @@ export const glance = Effect.fn(function* (
   const first = yield* written(inner, tab, reading, (refs) =>
     firstView(lines, refs, BUDGET.glance),
   );
-  if (first.next !== undefined) yield* viewedAs(inner, tab, id);
+  if (first.next !== undefined) yield* goesOnIn(inner, tab, { viewed: id });
   return [
     `${head} (snapshot ${id})`,
     ...notes,
@@ -90,17 +90,33 @@ const picturable = Effect.fn(function* (inner: Inner, tab: string) {
   }
 });
 
+/** It reads the page's words, its whole tree or a `find`, in pages. */
+const inPages = ({ of, find }: SnapshotInput) => (of ? /^(text|full)$/.test(of) : !!find);
+
+/** The kept read `input`'s cursor goes on in: the one whose first view gave
+ * it, though the page was acted on since; for `inPages` only one that is
+ * still the tab's latest. None: the page is read. */
+const keptFor = (input: SnapshotInput, known: Reading | undefined) => {
+  if (!known || !input.cursor) return undefined;
+  const { latest, viewed, paging } = known;
+  const words = paging === latest?.id ? paging : undefined;
+  const id = inPages(input) ? words : input.of ? undefined : viewed;
+  return id ? { id, reading: known } : undefined;
+};
+
 /** What a snapshot reads, as `input` asks, of the page just read. */
 const reading = Effect.fn(function* (
   inner: Inner,
   input: SnapshotInput,
-  taken: { lines: Line[]; id: string; reading: Reading },
+  taken: { lines: Line[]; id: string; reading: Reading; reused: boolean },
   base: Line[] | undefined,
   node: number | undefined,
 ) {
-  const { lines, id } = taken;
+  const { lines, id, reused } = taken;
   const cursor = input.cursor ?? 0;
-  const viewed = taken.reading.viewed ? taken.reading.reads.get(taken.reading.viewed) : undefined;
+  const viewed = taken.reading.viewed
+    ? taken.reading.reads.get(taken.reading.viewed)?.lines
+    : undefined;
   const of = input.of;
   const answer = yield* written(inner, input.tab, taken.reading, (refs): Read | undefined => {
     // Neither what it holds nor what changed there can be said.
@@ -119,8 +135,10 @@ const reading = Effect.fn(function* (
     return firstView(lines, refs, BUDGET.view);
   });
   if (!answer) return yield* new RefUnknown({ ref: of ?? "" });
-  if (!base && !input.find && !of && !cursor && answer.next !== undefined)
-    yield* viewedAs(inner, input.tab, id);
+  if (!reused && answer.next !== undefined) {
+    if (inPages(input)) yield* goesOnIn(inner, input.tab, { paging: id }, id);
+    else if (!of && !(cursor && viewed)) yield* goesOnIn(inner, input.tab, { viewed: id }, id);
+  }
   return answer;
 });
 
@@ -171,10 +189,10 @@ const snapshotText = Effect.fn(function* (
 });
 
 /**
- * A read of the tab's page, always taken fresh from Matter, which says
- * whether it may be read now. `cursor` goes on from there in it: Matter
- * says nothing that proves a page is the one read before, so no earlier
- * read is served again.
+ * A read of the tab's page, taken fresh from Matter. `cursor` goes on in the
+ * read that gave it (`keptFor`) while the page shows the same document,
+ * without reading the page's tree again; Matter still says whether it may be
+ * read, and where it is, its dialog, driver, logs and picture are of now.
  */
 export const snapshot = Effect.fn(function* (inner: Inner, input: SnapshotInput) {
   const actor = yield* who(inner);
@@ -183,7 +201,7 @@ export const snapshot = Effect.fn(function* (inner: Inner, input: SnapshotInput)
   yield* loaded(inner, input.tab);
   // An element or an earlier read names one document: the one shown now.
   const known = yield* current(inner, input.tab);
-  const base = of?.startsWith("s") ? known?.reads.get(of) : undefined;
+  const base = of?.startsWith("s") ? known?.reads.get(of)?.lines : undefined;
   if (of?.startsWith("s") && !base) return yield* new SnapshotGone({ snapshot: of });
   // A picture is of what the page draws, and a tab behind another draws
   // nothing; what the person sees is never the agent's to change.
@@ -193,7 +211,12 @@ export const snapshot = Effect.fn(function* (inner: Inner, input: SnapshotInput)
   const node = of?.startsWith("e") ? yield* nodeOf(inner, input.tab, known)(of) : undefined;
   const taken = yield* pictured(
     input.tab,
-    read(inner, input.tab, actor, { logs: true, image: !!input.image && !crop, boxes: crop }),
+    read(inner, input.tab, actor, {
+      logs: true,
+      image: !!input.image && !crop,
+      boxes: crop,
+      goOn: keptFor(input, known),
+    }),
   );
   if (taken.fresh && (base || node !== undefined)) return yield* new RefUnknown({ ref: of ?? "" });
   const answer = yield* reading(inner, input, taken, base, node);
