@@ -17,7 +17,7 @@ import type { PageCore } from "../core.js";
 import { emulate } from "../devtools/emulation.js";
 import { DialogOpened, type Link, type LinkFailure, viewport } from "../devtools/link.js";
 import { type Mirror, newDocument } from "../devtools/mirror.js";
-import { type ChromeIdentity, enable } from "../devtools/reads.js";
+import { attend, type ChromeIdentity, enable } from "../devtools/reads.js";
 import { goTo } from "../devtools/steps.js";
 import { logged, SurfaceGone } from "../failures.js";
 import type { Grants } from "../grants.js";
@@ -262,12 +262,15 @@ const setUp = (inner: Inner, surface: Surface, revision: string) => {
   const attempt = (expected: string): Effect.Effect<void, LinkFailure> =>
     Effect.gen(function* () {
       const link = linkTo(inner, surface, Effect.succeed(expected), Effect.fail);
-      const { pending, size, fit } = yield* SubscriptionRef.get(surface.record);
+      const { size, fit, driver, attended } = yield* SubscriptionRef.get(surface.record);
+      // A page made for an agent loads as one that is seen.
+      const seen = attended ?? driver.kind === "agent";
       const known = yield* Ref.get(inner.identity);
       // Directives, DevTools domains, init scripts, and any custom page size run
       // in one batch before the first navigation starts.
       const identity = yield* enable(link, known, [
         apply(inner, surface),
+        ...(seen ? [attend(link)] : []),
         ...(typeof size === "object" ? [emulate(link, size, fit)] : []),
       ]);
       if (!known && identity) yield* Ref.set(inner.identity, identity);
@@ -275,14 +278,25 @@ const setUp = (inner: Inner, surface: Surface, revision: string) => {
       // Kept until the page commits there or fails to: a guest drawn anew
       // before then (a window restoring, the place that asks moving) is set up
       // again and goes there, never left blank and loading.
+      const { pending } = yield* SubscriptionRef.get(surface.record);
       if (pending) {
-        const error = yield* goTo(link, pending);
-        if (error) {
+        const going = yield* Effect.forkChild(goTo(link, pending), { startImmediately: true });
+        yield* change(surface, (record) => ({
+          ...record,
+          setup: { state: "running", asked: true },
+        }));
+        const error = yield* Fiber.join(going);
+        // The person may have gone elsewhere, or stopped it, meanwhile.
+        if (error && (yield* SubscriptionRef.get(surface.record)).pending === pending) {
           yield* change(surface, ({ pending: _pending, ...record }) => record);
           yield* loadFailed(surface, pending, error);
         }
       }
-      yield* change(surface, (record) => ({ ...record, setup: { state: "ready" } }));
+      yield* change(surface, (record) => ({
+        ...record,
+        attended: record.attended ?? seen,
+        setup: { state: "ready" },
+      }));
     });
 
   return Effect.gen(function* () {

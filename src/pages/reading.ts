@@ -73,10 +73,11 @@ const picture = (inner: Inner, at: At, area?: WebRect) =>
     Effect.map((shot) => picturedOf(shot, area?.width ?? shot.width)),
   );
 
-/** The page's outline as `options` asks; while the page's own dialog waits,
- * the dialog is what there is. */
-const read = (at: At, options: WebSnapshotOptions, waiting: boolean) =>
-  waiting
+/** The page's outline as `options` asks, or `none` of it: while the page's own
+ * dialog waits, the dialog is what there is, and a read gone on in has its
+ * lines. Matter still says then whether the page is the one Browser means. */
+const read = (at: At, options: WebSnapshotOptions, none: boolean) =>
+  none
     ? metrics(at.link).pipe(
         Effect.map((viewport) => ({
           lines: [],
@@ -102,10 +103,14 @@ export const snapshot = (
 ) =>
   agentReads(inner, handle, actor, (at) =>
     Effect.gen(function* () {
-      const { dialog } = yield* now(at.surface);
+      const { dialog, core: shown, facts: shownFacts } = yield* now(at.surface);
+      const goOn =
+        options.goOn?.document === shown?.document && options.goOn?.url === shownFacts.url
+          ? options.goOn
+          : undefined;
       const [page, shot] = yield* Effect.all(
         [
-          read(at, options, dialog !== undefined),
+          read(at, options, !!dialog || !!goOn),
           options.screenshot ? captureRaw(inner, at) : Effect.succeed(undefined),
         ],
         { concurrency: 2 },
@@ -116,14 +121,17 @@ export const snapshot = (
         now(at.surface),
         Ref.get(at.surface.mirror),
       ]);
+      // Where the page is now never heads the lines of the document or address before.
+      if (goOn && (core?.document !== goOn.document || facts.url !== goOn.url))
+        return yield* new PageChanged();
       return {
         url: facts.url,
         title: facts.title,
         document: core?.document ?? "",
-        lines: page.lines,
-        leftOut: page.leftOut,
+        lines: goOn?.lines ?? page.lines,
+        leftOut: goOn?.leftOut ?? page.leftOut,
         viewport: page.viewport,
-        frames,
+        frames: goOn?.frames ?? frames,
         ...(dialog ? { dialog } : {}),
         ...(options.consoleSince !== undefined
           ? { console: [...since(mirror.console, options.consoleSince)] }

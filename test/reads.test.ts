@@ -9,7 +9,20 @@ const OPEN = new Set(["t1", "t2"]);
 const line = (label: string): Line[] => [{ depth: 0, role: "button", label }];
 /** `reads` after reading tab `tab`'s page `handle` showing `document`. */
 const read = (reads: Reads, tab: string, document: string, handle = "h1", open = OPEN) =>
-  afterRead(reads, tab, { handle, document, lines: line(document), scrollY: 0 }, open);
+  afterRead(
+    reads,
+    tab,
+    {
+      handle,
+      document,
+      url: "https://a.test/",
+      lines: line(document),
+      leftOut: { lines: 0, offscreen: 0 },
+      frames: [],
+      scrollY: 0,
+    },
+    open,
+  );
 
 test("each read is the tab's latest under a new id; reads of one document are kept together, a few", () => {
   const [first, once] = read(noReads, "t1", "d1");

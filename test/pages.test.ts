@@ -462,7 +462,7 @@ it.effect(
       const acting = yield* Effect.forkChild(
         codeOf(r.calling(own, r.pages.act(handle, click(), own))),
       );
-      yield* held.started;
+      yield* through(held.started);
       // The person has it ask before each change, as Matter is still to apply its take.
       yield* r.agentChanged({ agent: "agent-one", access: "asks" });
       expect(yield* Fiber.join(acting)).toBe("WEB_PAGE_CHANGED");
@@ -483,7 +483,7 @@ it.effect("a site blocked while Matter applies an agent's take of its page ends 
     const acting = yield* Effect.forkChild(
       codeOf(r.calling(decides, r.pages.act(handle, click(), decides))),
     );
-    yield* held.started;
+    yield* through(held.started);
     yield* r.pages.answer(PROFILE.id, A, "agents", false);
     yield* held.release;
     expect(yield* through(Fiber.join(acting))).toBe("WEB_PAGE_CHANGED");
