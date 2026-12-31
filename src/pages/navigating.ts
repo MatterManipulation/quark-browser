@@ -16,7 +16,7 @@ import type { Change } from "./authority.js";
 import { type At, agentChanges, ownCarries, ownChanges } from "./enter.js";
 import { change, deniedIn, type Inner, loadFailed } from "./inner.js";
 import type { AgentActor, OwnActor, WebNavigated, WebNavigation } from "./model.js";
-import { type PageRecord, type Surface, until } from "./surface.js";
+import { coming, type PageRecord, type Surface, until } from "./surface.js";
 
 /** How long a navigation waits to commit before answering where the page is. */
 export const COMMIT_MS = 15_000;
@@ -34,6 +34,7 @@ const NAVIGATED: Record<Exclude<WebNavigation["kind"], "url">, string> = {
 const going = (to: WebNavigation): Change => ({
   what: to.kind === "url" ? `go to ${to.url}` : NAVIGATED[to.kind],
   ...(to.kind === "url" ? { to: to.url } : {}),
+  leaves: to.kind === "url" || to.kind === "stop",
 });
 
 /** Where the page went on and its directives stopped it, as the agent hears it. */
@@ -116,7 +117,9 @@ const outcome = (
     if (record.blocked !== undefined && record.core?.document === before)
       return yield* stopped(inner, surface, record.blocked);
     // Its title is read before its load ends: the answer is the new page's.
-    yield* until(surface, (each) => !each.facts.loading).pipe(Effect.timeoutOption(LOAD_MS));
+    yield* until(surface, (each) => !coming(each.facts) || !!each.dialog).pipe(
+      Effect.timeoutOption(LOAD_MS),
+    );
     const [loaded, mirror] = yield* Effect.all([now, Ref.get(surface.mirror)]);
     if (loaded.blocked !== undefined) return yield* stopped(inner, surface, loaded.blocked);
     return reached(loaded, mirror);
@@ -166,6 +169,12 @@ const carried = (inner: Inner, surface: Surface, to: WebNavigation) =>
 export const go = (inner: Inner, handle: WebHandle, to: WebNavigation, actor: OwnActor) =>
   ownChanges(inner, handle, actor, going(to), ({ surface }) =>
     FiberHandle.clear(surface.going).pipe(
+      // Where a page that hasn't come was to go no longer stands.
+      Effect.andThen(
+        change(surface, ({ pending, ...record }) =>
+          pending && !going(to).leaves ? { ...record, pending } : record,
+        ),
+      ),
       Effect.andThen(FiberHandle.run(surface.going, carried(inner, surface, to))),
       Effect.asVoid,
     ),

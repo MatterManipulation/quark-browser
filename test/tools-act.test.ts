@@ -195,7 +195,7 @@ it.effect(
           r.tools.act({ tab, action: "click", ref: "e1", element: "the blue button" }),
         ),
       );
-      expect(said).toContain("The page was still busy: more may change.");
+      expect(said).toContain("The page is still loading: more may come.");
       expect((yield* r.browser.tab(tab)).log.at(-1)?.text).toBe("Clicked “Sign in”");
     }),
 );
