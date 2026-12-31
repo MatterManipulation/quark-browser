@@ -21,6 +21,7 @@
 - A page with a very long line (a log, a list of links run together, raw data) no longer holds up all of Browser while an agent reads it.
 - On a page with more than 20,000 links and buttons, an agent can click what it was just shown; reading one no longer makes it lose what it knew of its other tabs either.
 - **Back** is off on the first page of a tab, where it led to an empty white one.
+- Your pages stay as you left them, with what you typed in them, while the window shows **History**. Every open page used to load again on coming back.
 - Agent actions settle faster on the backend clock (waiting for action-triggered XHR/Fetch up to 1 s and a quiet page instead of a fixed in-page timer), avoiding background-tab timer throttling and delayed-dialog stalls, while setup retries if a new tab's revision moves mid-attach and busy network/console pages no longer redraw unrelated UI.
 - A page that swaps its views without loading again no longer grows in memory with each step an agent takes there, nor with each click of yours after an agent's: Browser lets go of what a step touched once it is over.
 - Browser's skill tells an agent how to use Browser on another of your computers.

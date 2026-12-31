@@ -11,6 +11,7 @@ import type { Download, Profile } from "../src/model.js";
 import { browserService } from "../src/service.js";
 import type { BrowserView, TabView } from "../src/view.js";
 import { BrowsePlace } from "../ui/BrowsePlace.js";
+import { HistoryPlace } from "../ui/HistoryPlace.js";
 import { MiniPlace } from "../ui/MiniPlace.js";
 import { Sidebar } from "../ui/Sidebar.js";
 import { TabGluon } from "../ui/TabGluon.js";
@@ -70,7 +71,11 @@ test("only a window that draws pages says it is open: one away from Browser's co
   const at = computer("studio", [tabOf()]);
   await windowOver([at]);
   expect(at.run.calls.filter((call) => call.member === "present")).toEqual([
-    { service: "tabs", member: "present", input: expect.objectContaining({ open: true }) },
+    {
+      service: "tabs",
+      member: "present",
+      input: expect.objectContaining({ open: true, draws: true }),
+    },
   ]);
 });
 
@@ -626,4 +631,44 @@ test("a computer whose Browser is still starting waits, with no list and no new 
   expect([...nav().querySelectorAll("[role=status]")].map((each) => each.textContent)).toEqual([
     "Can't reach tower now.",
   ]);
+});
+
+test("History says it is open, drawing no page, that it closed, and says it again to a Browser started since", async () => {
+  const history = (studio: Parameters<typeof testPeers>[0][number]) =>
+    draw(
+      testPeers([studio], { views }).window(
+        <HistoryPlace params={{}} client={testClient()} close={undefined} />,
+        { at: { view: "history", params: {} } },
+      ).element,
+    );
+  const away = { ...computer("studio", [tabOf()]), here: false };
+  await history(away);
+  expect(members(away.run)).not.toContain("present");
+  await act(async () => root?.unmount());
+  root = undefined;
+  const at = computer("studio", [tabOf()]);
+  const said = () =>
+    at.run.calls.filter((call) => call.member === "present").map((call) => call.input);
+  await history(at);
+  const window = expect.stringMatching(/^w\d+$/);
+  expect(said()).toEqual([{ window, open: true, draws: false }]);
+  await act(async () => at.run.set(browserService.view, { ...at.view, started: "run-2" } as never));
+  expect(said()).toEqual([
+    { window, open: true, draws: false },
+    { window, open: true, draws: false },
+  ]);
+  await act(async () => root?.unmount());
+  root = undefined;
+  expect(said().at(-1)).toEqual({ window, open: false, draws: false });
+});
+
+test("a page's full screen ends as the person leaves the tabs, as for History", async () => {
+  const page = tabOf({ fullscreen: true, handle: "h-cart" });
+  const studio = computer("studio", [page]);
+  await windowOver([studio]);
+  const ended = () => studio.run.calls.filter((call) => call.member === "exitFullscreen");
+  expect(ended()).toEqual([]);
+  await act(async () => root?.unmount());
+  root = undefined;
+  expect(ended().map((call) => call.input)).toEqual([{ id: page.id, press: false }]);
 });
