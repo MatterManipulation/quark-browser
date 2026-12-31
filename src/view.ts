@@ -82,7 +82,7 @@ const tabSchema = Schema.Struct({
   profile: Schema.String,
   url: Schema.String,
   title: Schema.String,
-  /** A favicon as a data URL, when Matter fetched one. */
+  /** The address of its page's icon, once read: http or https. */
   icon: Schema.optionalKey(Schema.String),
   owner: ownerSchema,
   driver: driverSchema,
@@ -231,7 +231,7 @@ export const viewSchema = Schema.Struct({
   choices: choicesSchema,
   /** Moves when the person's answers to sites change, for Sites to read again. */
   grants: Schema.Finite,
-  /** How many of Browser's windows are open, as each says: the mini player
+  /** How many of Browser's open windows draw pages, as each says: the mini player
    * leaves a page only once one is there to take it. */
   windows: Schema.Finite,
   /** The quarks' agents that used Browser, in the order Browser heard them:

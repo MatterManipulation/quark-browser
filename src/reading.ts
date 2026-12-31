@@ -2,7 +2,7 @@
 // short refs, a small first view of what can be acted on, a subtree, the
 // page's text or the whole tree in pages, and what changed between two reads.
 // Pure, so it is tested on outlines as Browser makes them.
-import { type Line, runTogether } from "./outline.js";
+import { HEADERS, type Line, runTogether } from "./outline.js";
 
 /** Characters each kind of answer holds: a first view, a glance after
  * opening or moving, the changes an action made, a page of a longer read,
@@ -65,8 +65,19 @@ export function naming<A>(
     },
   };
   const answer = read(refs);
-  if (!added.size) return [answer, before];
-  return [answer, { last, names: new Map([...before.names, ...added].slice(-kept)) }];
+  // Only names the answer shows are given: a huge page names more elements
+  // than are kept, and those shown first would be the first to go.
+  const said = new Set(JSON.stringify(answer)?.match(/\be\d+\b/g));
+  const given = [...added].filter(([, name]) => said.has(name));
+  const newest = given.at(-1)?.[1];
+  if (!newest) return [answer, before];
+  return [
+    answer,
+    {
+      last: Number(newest.slice(1)),
+      names: new Map([...before.names, ...given].slice(-kept)),
+    },
+  ];
 }
 
 /** One page's refs, as a read writes them: an element's short name. */
@@ -83,6 +94,9 @@ function wordsOf(line: Line, refs?: PageRefs, max = Number.MAX_SAFE_INTEGER): st
     (link) => (refs ? linkOf(link.name, refs.short(link.node)) : link.name),
   );
 }
+
+/** A line read as its words alone; only the whole tree says which are a table's headers. */
+const isWords = (line: Line) => line.role === "text" || HEADERS.has(line.role);
 
 /** A link as every read writes it, in a line of words or on its own. */
 const linkOf = (name: string, ref: string) => `[${name}](${ref})`;
@@ -128,6 +142,8 @@ export interface Read {
 
 /** The longest line an answer holds: a longer one goes on in the next. */
 export const LINE_CHARS = 500;
+/** More than a link's `[words](e12)` ever takes: an outline cuts its words to 200. */
+const LINK_CHARS = 300;
 
 /** Lines no longer than LINE_CHARS, a longer one cut into several, so a
  * page of `budget` characters always holds whole lines. A cut falls at the
@@ -150,7 +166,10 @@ const pieces = (lines: readonly string[]) =>
  * within it (a stop, its closing quotes, brackets and footnote markers, then
  * a space), else its last space; never inside a link's `[words](e12)`. */
 function cutAt(line: string): number {
-  const links = [...line.matchAll(/\[[^\]]*\]\(e\d+\)/g)].map((match) => [
+  // Only as far as a link begun within it may end: to look through all the
+  // rest at every cut takes seconds on a long line, and holds all of Browser.
+  const near = line.slice(0, LINE_CHARS + LINK_CHARS);
+  const links = [...near.matchAll(/\[[^\]]*\]\(e\d+\)/g)].map((match) => [
     match.index,
     match.index + match[0].length,
   ]);
@@ -185,15 +204,39 @@ function fit(all: string[], start: number, budget: number): { lines: string[]; n
 export const OUT_OF_VIEW =
   'Out of view, its headings and links and what can be acted on; `of: "text"` reads all its words:';
 
+/** The most options of a closed dropdown the first view lists. */
+const OPTIONS_LISTED = 10;
+
+/** The lines, each closed dropdown of many options in one that counts them:
+ * a page's countries would push all after them out of the first view. One
+ * that holds anything else (a search field, a button) stays as it is. */
+const folded = (lines: readonly Line[]) => {
+  const kept: Line[] = [];
+  for (let at = 0; at < lines.length; at++) {
+    const line = lines[at] as Line;
+    let end = at + 1;
+    if (line.role === "combobox" && !line.label.includes("[expanded]"))
+      while ((lines[end]?.depth ?? 0) > line.depth) end++;
+    const inside = lines.slice(at + 1, end);
+    if (inside.length > OPTIONS_LISTED && inside.every((each) => each.role === "option")) {
+      const count = `[${inside.length} options: \`of\` it reads them]`;
+      kept.push({ ...line, label: line.label ? `${line.label} ${count}` : count });
+      at = end - 1;
+    } else kept.push(line);
+  }
+  return kept;
+};
+
 /** The first view of a page: what is in view, in document order (its
  * headings, what can be acted on, and its words, each line short), then
  * what is out of view (headings and what can be acted on), within `budget`. */
-export function firstView(lines: Line[], refs: PageRefs, budget: number): Read {
+export function firstView(all: Line[], refs: PageRefs, budget: number): Read {
+  const lines = folded(all);
   const pick = (part: Line[], withWords: boolean) =>
     part.flatMap((line) =>
       line.role === "heading" || line.node !== undefined
         ? [shown(line, refs)]
-        : line.role !== "text"
+        : !isWords(line)
           ? []
           : withWords
             ? // Words in view, whole: a long line goes on in the next.
@@ -272,9 +315,7 @@ export function found(
     lines
       .filter((line) => `${line.role} ${line.label}`.toLowerCase().includes(wanted))
       .map((line) =>
-        line.role === "text" && line.at !== undefined
-          ? `${refs.short(line.at)} ${wordsOf(line, refs)}`
-          : shown(line, refs),
+        line.at !== undefined ? `${refs.short(line.at)} ${wordsOf(line, refs)}` : shown(line, refs),
       ),
     cursor,
     budget,
@@ -284,8 +325,8 @@ export function found(
 /** The page's readable text: headings and text, paged. */
 export function pageText(lines: Line[], refs: PageRefs, cursor: number, budget: number): Read {
   const all = lines
-    .filter((line) => line.role === "text" || line.role === "heading")
-    .map((line) => (line.role === "text" ? wordsOf(line) : shown(line, refs)));
+    .filter((line) => isWords(line) || line.role === "heading")
+    .map((line) => (isWords(line) ? wordsOf(line) : shown(line, refs)));
   return paged(all, cursor, budget);
 }
 
@@ -325,8 +366,8 @@ export function changes(before: Line[], after: Line[], refs: PageRefs, budget: n
   const wordsIn = (lines: Line[]) => {
     const counted = new Map<string, number>();
     for (const line of lines)
-      if (line.role === "text" || line.role === "heading") {
-        const key = shown(line, refs);
+      if (line.role === "heading" || (isWords(line) && line.node === undefined)) {
+        const key = isWords(line) ? wordsOf(line, refs) : shown(line, refs);
         counted.set(key, (counted.get(key) ?? 0) + 1);
       }
     return counted;

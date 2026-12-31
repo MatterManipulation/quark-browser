@@ -19,6 +19,7 @@ import type { SavedTab } from "../src/model.js";
 import type { AgentActor } from "../src/pages/model.js";
 import { PAGES_AWAKE } from "../src/tabs/life.js";
 import { handleOf, pageOf } from "../src/tabs/state.js";
+import { LEFT_MS } from "../src/tabs/windows.js";
 import { type BrowserRig, browserRig, browserRigWith } from "./browser-rig.js";
 import { DEFAULT_ID, other } from "./identities.js";
 import { agent, codeOf, through } from "./rig.js";
@@ -83,6 +84,47 @@ it.effect("a tab shows its page as Matter reports it, and its visits are kept in
       tabs: [expect.objectContaining({ id, profile, url: "https://example.com/docs" })],
     });
   }),
+);
+
+it.effect(
+  "a tab follows its page to another address in the same document, and its later title",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* browserRig;
+      const profile = (yield* r.browser.defaultProfile).id;
+      const id = yield* r.browser.open({ url: "https://a.test/inbox", profile, owner: PERSONS });
+      yield* r.until(id, (tab) => pageOf(tab)?.loading === false);
+      const { visit } = yield* r.browser.tab(id);
+      const at = yield* handle(r, id);
+      const page = r.core.page(at);
+      const moveTo = (url: string) => {
+        page.history = [...page.history, url];
+        page.index = page.history.length - 1;
+        r.core.emit({
+          type: "cdp",
+          handle: at,
+          method: "Page.navigatedWithinDocument",
+          params: {},
+        });
+      };
+      // It moves at each step of a scroll: only where it rests is kept.
+      moveTo("https://a.test/mail/0");
+      moveTo("https://a.test/mail/1");
+      yield* TestClock.adjust("250 millis");
+      yield* r.until(id, (tab) => tab.url === "https://a.test/mail/1");
+      // The same document: no visit of its own, so what is pinned on it stays.
+      expect(yield* r.browser.tab(id)).toMatchObject({ back: true, visit });
+      // The page names what it shows a moment after it moved.
+      page.titles = { "https://a.test/mail/1": "Lunch on Friday" };
+      yield* TestClock.adjust("1 second");
+      yield* r.until(id, (tab) => tab.title === "Lunch on Friday");
+      yield* r.settled(id);
+      const kept = (yield* r.history.list(profile, "")).pages;
+      expect(kept.map(({ url, title }) => ({ url, title }))).toEqual([
+        { url: "https://a.test/mail/1", title: "Lunch on Friday" },
+        { url: "https://a.test/inbox", title: "a.test" },
+      ]);
+    }),
 );
 
 it.effect("a new tab is Browser's start, with no page until the person goes somewhere", () =>
@@ -513,6 +555,8 @@ it.effect(
       yield* r.browser.present("w1", false);
       expect((yield* r.browser.need(quiet)).page.state).toBe("open");
       yield* r.browser.present("w0", false);
+      yield* TestClock.adjust(LEFT_MS);
+      yield* r.until(quiet, (tab) => tab.page.state === "asleep");
       expect(
         yield* Effect.forEach([quiet, loud, asking, agents], (id) =>
           r.browser.need(id).pipe(Effect.map((tab) => tab.page.state)),
@@ -541,6 +585,8 @@ it.effect(
       // A box in Code holds the tab: Matter says a place draws its page.
       yield* r.drawnElsewhere(held, true);
       yield* r.browser.present("w0", false);
+      yield* TestClock.adjust(LEFT_MS);
+      yield* r.until(loose, (tab) => tab.page.state === "asleep");
       const states = Effect.forEach([held, loose], (id) =>
         r.browser.need(id).pipe(Effect.map((tab) => tab.page.state)),
       );
@@ -870,12 +916,13 @@ it.effect(
       const quiet = yield* r.tab("https://c.test/");
       // Matter is slow to close the first page: the others' turn hasn't come.
       const held = yield* holdClosing(r, first);
-      const closed = yield* Effect.forkChild(r.browser.present("w0", false));
+      yield* r.browser.present("w0", false);
+      yield* TestClock.adjust(LEFT_MS);
       yield* held.reached;
       const own = agent("own");
       yield* through(r.calling(own, r.tools.navigate({ tab: taken, to: "https://b.test/next" })));
       yield* held.release;
-      yield* Fiber.join(closed);
+      yield* r.until(quiet, (tab) => tab.page.state === "asleep");
       expect(
         yield* Effect.forEach([first, taken, quiet], (id) =>
           r.browser.need(id).pipe(Effect.map((tab) => tab.page.state)),
@@ -885,18 +932,21 @@ it.effect(
 );
 
 it.effect(
-  "a window opened while the last one's closing put pages to sleep keeps the pages not yet asleep",
+  "a window opened while the last one's closing put pages to sleep keeps the pages not yet asleep, and the one closing closes whole",
   () =>
     Effect.gen(function* () {
       const r = yield* browserRig;
       const first = yield* r.tab("https://a.test/");
       const second = yield* r.tab("https://b.test/");
+      const firstPage = yield* handle(r, first);
       const held = yield* holdClosing(r, first);
-      const closed = yield* Effect.forkChild(r.browser.present("w0", false));
+      yield* r.browser.present("w0", false);
+      yield* TestClock.adjust(LEFT_MS);
       yield* held.reached;
       yield* r.browser.present("w1", true);
       yield* held.release;
-      yield* Fiber.join(closed);
+      yield* through(Effect.sleep("1 second"));
+      expect(r.core.closed).toEqual([firstPage]);
       expect((yield* r.browser.need(second)).page.state).toBe("open");
     }),
 );

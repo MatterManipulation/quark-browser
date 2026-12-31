@@ -1,7 +1,7 @@
 // What an agent does in a tab: acts on its page, takes it elsewhere, opens a
 // tab of its own, waits on its page, answers its dialog, and closes it.
 import { basename } from "node:path";
-import type { CallAgent } from "@matter/sdk";
+import type { CallAgent, WebHandle } from "@matter/sdk";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import { destinationOf, siteName, siteOf } from "../addresses.js";
@@ -28,7 +28,7 @@ import type {
   WaitInput,
 } from "../inputs.js";
 import { agentOwnerId, ownsTab } from "../model.js";
-import type { Line } from "../outline.js";
+import { isUnread, type Line, TOO_LARGE } from "../outline.js";
 import { nodeOf } from "../pages/acting.js";
 import type { AgentActor, WebActed, WebNavigated } from "../pages/model.js";
 import { PAGE_LIMITS } from "../pages/model.js";
@@ -104,17 +104,21 @@ const changedSince = Effect.fn(function* (
 ) {
   const after = yield* read(inner, input.tab, actor);
   const diff = yield* written(inner, input.tab, after.reading, (refs) =>
-    changes(before.lines, after.lines, refs, BUDGET.changes),
+    isUnread(after.lines)
+      ? { lines: [] }
+      : changes(isUnread(before.lines) ? [] : before.lines, after.lines, refs, BUDGET.changes),
   );
   const scrollY = Math.round(after.page.viewport.scrollY);
   const scrolled = before.scrollY !== scrollY;
   return [
-    ...(did && (diff.lines.length || scrolled) ? [`${did}.`] : []),
+    ...(did && (diff.lines.length || scrolled || isUnread(after.lines)) ? [`${did}.`] : []),
     diff.lines.length
       ? `Changed since ${before.id} (now snapshot ${after.id}):`
       : scrolled
         ? `Scrolled to ${scrollY} px from the page's top (snapshot ${after.id}).`
-        : `${did ?? "Nothing on the page changed"} (snapshot ${after.id}).`,
+        : isUnread(after.lines)
+          ? `What changed can't be told. ${TOO_LARGE}`
+          : `${did ?? "Nothing on the page changed"} (snapshot ${after.id}).`,
     ...(diff.lines.length && scrolled ? [`Scrolled to ${scrollY} px from the page's top.`] : []),
     ...diff.lines,
     ...(diff.left ? [`${diff.left} A snapshot of "full" reads the whole page.`] : []),
@@ -250,6 +254,38 @@ export const upload = Effect.fn(function* (inner: Inner, input: UploadInput) {
   );
 });
 
+/** A page read with fewer lines than this may be an app that has yet to draw. */
+const BARE_LINES = 10;
+
+/** A glance at the page the tab arrived at: one with next to nothing on it
+ * is waited for while what it asked for is on its way, and arrives again, as
+ * it may have gone on to another page meanwhile, or to a site the directives
+ * stopped. One its dialog holds by then answers nothing more: what was read
+ * of it stands. */
+const arrivedAt = Effect.fn(function* (
+  inner: Inner,
+  tab: string,
+  handle: WebHandle,
+  said: string,
+  actor: AgentActor,
+  notes: readonly string[] = [],
+) {
+  const { browser } = inner;
+  if ((yield* browser.tab(tab)).state.state === "failed")
+    return yield* glance(inner, tab, said, actor, notes);
+  const came = yield* read(inner, tab, actor);
+  if (
+    came.lines.length >= BARE_LINES ||
+    isUnread(came.lines) ||
+    !(yield* browser.pages.drawing(handle, actor))
+  )
+    return yield* glance(inner, tab, said, actor, notes, came);
+  yield* loaded(inner, tab);
+  yield* stoppedIn(inner, tab);
+  const held = (yield* browser.tab(tab)).dialog !== undefined;
+  return yield* glance(inner, tab, said, actor, notes, held ? came : undefined);
+});
+
 /** Where a navigation ended, as the agent reads it. */
 const navigated = Effect.fn(function* (
   inner: Inner,
@@ -264,13 +300,14 @@ const navigated = Effect.fn(function* (
     return `It became a download, ${clip(reached.name, 200)}: the page stayed at ${here}. Status with downloads says where it is.`;
   // A page made here: once it has come and loaded, unless it went on to
   // a site the directives stopped, as an open's does.
-  if (!reached) yield* handleOf(inner, tab);
+  const handle = yield* handleOf(inner, tab);
   yield* loaded(inner, tab);
   if (!reached) yield* stoppedIn(inner, tab);
   const status = reached?.outcome === "page" ? reached.status : undefined;
-  return yield* glance(
+  return yield* arrivedAt(
     inner,
     tab,
+    handle,
     "Now at",
     actor,
     status ? [`The server answered ${status}.`] : [],
@@ -337,10 +374,10 @@ export const open = Effect.fn(function* (inner: Inner, input: OpenInput) {
     Effect.gen(function* () {
       const site = siteOf(input.url);
       yield* inner.browser.logLine(id, `Opened ${site ? siteName(site) : input.url}`);
-      yield* handleOf(inner, id);
+      const handle = yield* handleOf(inner, id);
       yield* loaded(inner, id);
       yield* stoppedIn(inner, id);
-      return yield* glance(inner, id, `Opened tab ${id}`, actor);
+      return yield* arrivedAt(inner, id, handle, `Opened tab ${id}`, actor);
     }),
   );
 });

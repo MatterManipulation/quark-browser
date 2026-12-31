@@ -81,8 +81,12 @@ export function AddressBar({
   }, [focusRequest]);
 
   // A page that moves on while the person isn't typing shows its new address.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only as the address moves, never as typing ends.
   useEffect(() => {
     if (document.activeElement !== input.current) setText(undefined);
+    // A new tab comes a moment after the bar took focus for it: it starts
+    // empty, but for what was typed since.
+    else if (!url && typed === undefined) setText("");
   }, [url]);
 
   const type = (value: string) => {

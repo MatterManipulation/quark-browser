@@ -111,7 +111,7 @@
 }
 /* An agent's tab says its title and the agent's whole name on one line:
  * where both don't fit, the name wraps onto a second line the label clips
- * away, and the mark, the edge and the line over the stage say who. */
+ * away, and the mark, the edge and the name beside the address say who. */
 .browser-agent-label {
   display: flex;
   flex: 1;
@@ -575,133 +575,129 @@
   border-radius: 2px;
 }
 
-/* —— The agent's bar —— */
+/* —— The agent in the tab —— */
 
-.browser-agentbar {
-  border-bottom: 1px solid var(--matter-border-subtle);
-  background: color-mix(in srgb, var(--matter-accent) 7%, transparent);
-  font-size: 12.5px;
-  animation: browser-arrive var(--matter-motion-arrive) var(--matter-ease-out);
-}
-.browser-agentbar.apart {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  margin: 0;
-  padding: 7px 14px;
-  overflow-wrap: anywhere;
-  background: transparent;
-  color: var(--matter-text-secondary);
-}
-.browser-agentbar.waiting {
-  background: color-mix(in srgb, var(--matter-warn) 9%, transparent);
-}
-.browser-agentbar-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  height: 34px;
-  padding: 0 8px 0 14px;
-}
-.browser-agentbar.waiting .browser-agentbar-row > .browser-icon {
-  color: var(--matter-warn);
-}
-/* Who works here reads whole; what it did last gives way first. */
-.browser-agentbar-who {
-  flex: 0 0 auto;
-  max-width: 60%;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--matter-text-strong);
-  white-space: nowrap;
-}
-.browser-agentbar-last {
-  display: flex;
+.browser-agent-chip {
+  display: inline-flex;
+  /* Its name gives way first, down to its mark and button. */
+  flex: 0 1 auto;
+  min-width: 112px;
   align-items: center;
   gap: 4px;
-  flex: 0 1 auto;
+  height: 28px;
+  margin-right: 4px;
+  padding: 0 4px 0 2px;
+  border-radius: var(--matter-radius-pill);
+  background: color-mix(in srgb, var(--matter-accent) 14%, transparent);
+  font-size: 12.5px;
+}
+.browser-toolbar:has(> .browser-agent-chip) > .browser-address {
+  flex-basis: 90px;
+}
+.browser-agent-chip.waiting {
+  background: color-mix(in srgb, var(--matter-warn) 14%, transparent);
+}
+.browser-agent-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   min-width: 0;
   height: 24px;
-  padding: 0 6px;
+  padding: 0 6px 0 8px;
   border: 0;
-  border-radius: var(--matter-radius-small);
+  border-radius: var(--matter-radius-pill);
   background: transparent;
-  color: var(--matter-text-secondary);
+  color: var(--matter-text-strong);
   font: inherit;
   cursor: pointer;
 }
-.browser-agentbar-last::before {
-  content: "·";
-  margin-right: 4px;
-  color: var(--matter-text-faint);
+.browser-agent-who:hover {
+  background: color-mix(in srgb, var(--matter-text) 8%, transparent);
 }
-.browser-agentbar-last:hover {
-  color: var(--matter-text-strong);
+.browser-agent-chip.waiting .browser-icon {
+  color: var(--matter-warn);
 }
-.browser-agentbar-last:focus-visible {
-  outline: 2px solid var(--matter-accent);
-  outline-offset: -2px;
+.browser-agent-who > svg {
+  flex: none;
 }
-.browser-agentbar-text {
+.browser-agent-chip-name {
   min-width: 0;
+  max-width: 130px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.browser-agentbar-space {
-  flex: 1;
-}
-.browser-agentbar-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+.browser-agent-action {
   flex: none;
-  height: 26px;
-  padding: 0 11px;
+  height: 22px;
+  padding: 0 10px;
   border: 1px solid var(--matter-border);
   border-radius: var(--matter-radius-pill);
   background: var(--matter-raised);
   color: var(--matter-text-strong);
   font: inherit;
   font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
 }
-.browser-agentbar-action:hover {
+.browser-agent-action:hover {
   border-color: var(--matter-text-faint);
 }
-.browser-agentbar-action.primary {
+.browser-agent-action.primary {
   border-color: transparent;
   background: var(--matter-accent);
   color: var(--matter-on-accent);
 }
-.browser-agentbar-action:focus-visible {
+.browser-agent-who:focus-visible,
+.browser-agent-action:focus-visible {
   outline: 2px solid var(--matter-accent);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
-.browser-agentbar-log {
-  max-height: 160px;
-  margin: 0;
-  padding: 0 14px 8px 36px;
+.browser-agent-did {
+  width: min(320px, calc(100% - 16px));
+  max-height: min(300px, calc(var(--browser-hung-room) - 16px));
   overflow-y: auto;
+  padding: 8px 14px 10px;
+  font-size: 12.5px;
+}
+.browser-agent-did p {
+  margin: 0;
+  padding: 3px 0;
+  color: var(--matter-text-strong);
+}
+.browser-agent-log {
+  margin: 0;
+  padding: 0;
   list-style: none;
 }
-.browser-agentbar-log li {
+.browser-agent-log li {
   display: flex;
   justify-content: space-between;
   gap: 12px;
   padding: 3px 0;
+  overflow-wrap: anywhere;
   color: var(--matter-text-secondary);
 }
-.browser-agentbar-log li:first-child {
+.browser-agent-log li:first-child {
   color: var(--matter-text);
 }
-.browser-agentbar-log time {
+.browser-agent-log time {
   flex: none;
   color: var(--matter-text-faint);
   font-variant-numeric: tabular-nums;
+}
+/* What the person's own view of a tab elsewhere says of that tab. */
+.browser-view-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--matter-border-subtle);
+  color: var(--matter-text-secondary);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 @keyframes browser-arrive {
   from {
@@ -1743,6 +1739,16 @@
 }
 /* Below the width the whole toolbar needs, what matters most stays: the
    address and Open in Browser. */
+@container (max-width: 379px) {
+  .browser-held-toolbar .browser-agent-chip-name {
+    display: none;
+  }
+}
+@container (max-width: 299px) {
+  .browser-held-toolbar:has(> .browser-agent-chip) .browser-held-nav {
+    display: none;
+  }
+}
 @container (max-width: 219px) {
   .browser-held-nav {
     display: none;

@@ -58,16 +58,15 @@ const cardFor = <A, E>(r: BrowserRig, uploading: Fiber.Fiber<A, E>) =>
 const upload = (r: BrowserRig, actor: AgentActor, tab: string, paths: string[]) =>
   r.calling(actor, r.tools.upload({ tab, ref: "e1", files: paths }));
 
-/** Browser's own file fields still held in the page: each made for an attach
- * and not let go since. */
+/** The groups of objects still held in the page: Browser's own file field is
+ * one of its attach's, as what it was made on is (Chromium's rule). */
 const heldOwn = (r: BrowserRig) => {
-  const made = r.core.sent.filter((each) => each.method === "DOM.setFileInputFiles").length;
-  const freed = r.core.sent.filter(
-    (each) =>
-      each.method === "Runtime.releaseObject" &&
-      (each.params as { objectId?: string }).objectId === "own",
-  ).length;
-  return made - freed;
+  const held = new Set<unknown>();
+  for (const { method, params } of r.core.sent) {
+    if (method === "DOM.resolveNode") held.add(params.objectGroup);
+    if (method === "Runtime.releaseObjectGroup") held.delete(params.objectGroup);
+  }
+  return held.size;
 };
 
 it.effect(
