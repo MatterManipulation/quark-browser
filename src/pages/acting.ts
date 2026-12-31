@@ -55,7 +55,7 @@ import type {
   WebPageDialog,
 } from "./model.js";
 import { stopped } from "./navigating.js";
-import { type Happening, type PageRecord, type Surface, until } from "./surface.js";
+import { coming, type Happening, type PageRecord, type Surface, until } from "./surface.js";
 
 /** How an action's effect settles:
  * - `fastMs`: initial quiet window for synchronous actions (`select`, `type`
@@ -92,7 +92,8 @@ const initialQuietMs = (action: WebAction | undefined): number => {
 
 const hasNewFetch = (mirror: Mirror, prior: ReadonlySet<string>) => {
   for (const [id, req] of mirror.requests) {
-    if (!prior.has(id) && (req.type === "XHR" || req.type === "Fetch")) return true;
+    if (!prior.has(id) && !req.answered && (req.type === "XHR" || req.type === "Fetch"))
+      return true;
   }
   return false;
 };
@@ -277,7 +278,8 @@ const waitQuiet = (
 /** After an action: watches DOM quiet and action-triggered XHR/Fetch on the
  * backend clock while racing against navigation or directive blocks; if a
  * navigation starts, waits for the load and then a quiet DOM on the new
- * document, within a cap. */
+ * document, within a cap. A page already read as it is while it loads
+ * (`usable`) isn't waited for. */
 const settle = (
   inner: Inner,
   surface: Surface,
@@ -288,7 +290,7 @@ const settle = (
 ) =>
   Effect.gen(function* () {
     const started = (record: PageRecord) =>
-      record.facts.loading || record.core?.document !== beforeDoc || record.blocked !== undefined;
+      coming(record.facts) || record.core?.document !== beforeDoc || record.blocked !== undefined;
     const initial = yield* now(surface);
     if (initial.blocked !== undefined) return true;
     if (!started(initial)) {
@@ -309,7 +311,7 @@ const settle = (
       }
     }
     if ((yield* now(surface)).blocked !== undefined) return true;
-    const loaded = yield* until(surface, (record) => !record.facts.loading).pipe(
+    const loaded = yield* until(surface, (record) => !coming(record.facts)).pipe(
       Effect.timeoutOption(SETTLE.capMs),
     );
     if (Option.isNone(loaded) || !loaded.value.core) return false;

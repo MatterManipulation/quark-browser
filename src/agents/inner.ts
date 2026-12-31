@@ -8,15 +8,17 @@ import type { Browser } from "../browser.js";
 import { NoCaller, RefUnknown } from "../failures.js";
 import { agentName } from "../model.js";
 import type { AgentActor } from "../pages/model.js";
+import { coming } from "../pages/surface.js";
 import { stoppedAt } from "../policy.js";
 import { naming, nodeNamed, type PageRefs } from "../reading.js";
 import { pageOf } from "../tabs/state.js";
 import { afterRead, pageKey, type Reading, type Reads, withReading } from "./reads.js";
 
-/** How long a call waits for a page to finish loading before reading it as
- * it is: many pages never do. Never a failure: the call's own deadline and
- * cancellation bound every other wait. */
-export const LOAD_WAIT_MS = 15_000;
+/** The most a call waits for a page to load, or to be `usable`, before reading
+ * it as it is: a little past the longest that takes, so its title is read.
+ * Never a failure: the call's own deadline and cancellation bound every other
+ * wait. */
+export const LOAD_WAIT_MS = 16_000;
 
 export interface Inner {
   readonly browser: typeof Browser.Service;
@@ -61,11 +63,14 @@ export const stoppedIn = Effect.fn(function* (inner: Inner, tab: string) {
   if (blocked) return yield* stoppedAt(blocked, tab);
 });
 
-/** Until the page is done loading, LOAD_WAIT_MS at most: one that keeps
- * loading is read as it is. */
+/** Until the page is done loading or usable, or its dialog holds it,
+ * LOAD_WAIT_MS at most. */
 export const loaded = (inner: Inner, tab: string) =>
   inner.browser
-    .until(tab, (each) => each.page.state !== "waking" && !(pageOf(each)?.loading ?? false))
+    .until(tab, (each) => {
+      const page = pageOf(each);
+      return each.page.state !== "waking" && !(page && coming(page) && !page.dialog);
+    })
     .pipe(Effect.timeoutOption(LOAD_WAIT_MS), Effect.asVoid);
 
 /** The tab's reading of the document it shows now, for its refs: none
@@ -97,18 +102,26 @@ export const nodeOf = (inner: Inner, tab: string, reading: Reading | undefined) 
     }),
   );
 
-/** Reads the tab's page, kept as the latest under a new id. */
+/** Reads the tab's page, kept as the latest under a new id; or goes on in
+ * `goOn`, a read of the document it still shows, which stays what it was. */
 export const read = Effect.fn(function* (
   inner: Inner,
   tab: string,
   actor: AgentActor,
-  extra: { logs?: boolean; image?: boolean; boxes?: boolean } = {},
+  extra: {
+    logs?: boolean;
+    image?: boolean;
+    boxes?: boolean;
+    goOn?: { id: string; reading: Reading } | undefined;
+  } = {},
 ) {
   const handle = yield* handleOf(inner, tab);
   const seen = (yield* Ref.get(inner.reads)).readings.get(tab)?.seen ?? {
     console: 0,
     network: 0,
   };
+  const { goOn } = extra;
+  const kept = goOn?.reading.reads.get(goOn.id);
   const page = yield* inner.browser.pages.snapshot(
     handle,
     {
@@ -116,9 +129,12 @@ export const read = Effect.fn(function* (
       ...(extra.logs ? { consoleSince: seen.console, networkSince: seen.network } : {}),
       ...(extra.image ? { screenshot: true } : {}),
       ...(extra.boxes ? { boxes: true } : {}),
+      ...(goOn && kept ? { goOn: { ...kept, document: goOn.reading.document } } : {}),
     },
     actor,
   );
+  if (goOn && page.lines === kept?.lines)
+    return { page, lines: page.lines, ...goOn, fresh: false, reused: true };
   const open = new Set((yield* inner.browser.tabs).map((each) => each.id));
   const taken = yield* Ref.modify(inner.reads, (all) =>
     afterRead(
@@ -127,14 +143,29 @@ export const read = Effect.fn(function* (
       {
         handle,
         document: page.document,
+        url: page.url,
         lines: page.lines,
+        leftOut: page.leftOut,
+        frames: page.frames,
         scrollY: Math.round(page.viewport.scrollY),
       },
       open,
     ),
   );
-  return { page, lines: page.lines, ...taken };
+  return { page, lines: page.lines, ...taken, reused: false };
 });
 
-export const viewedAs = (inner: Inner, tab: string, id: string) =>
-  Ref.update(inner.reads, (all) => withReading(all, tab, (each) => ({ ...each, viewed: id })));
+/** Which read the tab's latest cursor goes on in: a first view's
+ * (`viewed`), or one of its words, whole tree or `find` (`paging`): that of
+ * `onlyIfLatest` alone, when given, as another read may have come since. */
+export const goesOnIn = (
+  inner: Inner,
+  tab: string,
+  which: Pick<Reading, "viewed" | "paging">,
+  onlyIfLatest?: string,
+) =>
+  Ref.update(inner.reads, (all) =>
+    withReading(all, tab, (each) =>
+      onlyIfLatest && each.latest?.id !== onlyIfLatest ? each : { ...each, ...which },
+    ),
+  );

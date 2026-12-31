@@ -47,6 +47,8 @@ export interface Facts {
   readonly url: string;
   readonly title: string;
   readonly loading: boolean;
+  /** It still loads, and is read and acted on as it is (`USABLE`). */
+  readonly usable?: true;
   readonly canGoBack: boolean;
   readonly canGoForward: boolean;
   readonly favicon?: string;
@@ -57,10 +59,12 @@ export interface Facts {
 }
 
 /** Whether the guest a window draws is set up: its DevTools domains on, its
- * directives applied, and where it was meant to go asked for. */
+ * directives applied, and where it was meant to go asked for. `asked`: only
+ * that server's answer is still to come, which the person needn't wait for to
+ * go elsewhere or stop. */
 export type Setup =
   | { readonly state: "none" }
-  | { readonly state: "running" }
+  | { readonly state: "running"; readonly asked?: true }
   | { readonly state: "ready" }
   | { readonly state: "failed"; readonly failure: LinkFailure };
 
@@ -155,6 +159,9 @@ export const laidOutAt = (record: PageRecord, size: PageSize | undefined): PageR
   return size ? { ...rest, size } : rest;
 };
 
+/** Whether a page is still to come: it loads, and isn't `usable` yet. */
+export const coming = (page: Pick<Facts, "loading" | "usable">) => page.loading && !page.usable;
+
 /** The record once `holds` is true of it. */
 export const until = (surface: Surface, holds: (record: PageRecord) => boolean) =>
   SubscriptionRef.changes(surface.record).pipe(
@@ -231,6 +238,7 @@ export function stateOf(record: PageRecord, denied: (url: string) => boolean): P
     title: facts.title,
     ...(facts.favicon ? { favicon: facts.favicon } : {}),
     loading: facts.loading,
+    ...(facts.usable ? { usable: true as const } : {}),
     canGoBack: facts.canGoBack,
     canGoForward: facts.canGoForward,
     zoom: core?.zoom ?? 1,
