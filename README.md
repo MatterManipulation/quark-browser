@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src=".github/readme/agent-at-work.png" alt="Claude filling in a range request on Acme Rockets' Mission Control: Stage II S2-04, a static fire on 10 December at 10:00, its pointer in the notes, while the line over the page says Claude is working here, beside Take over">
+  <img src=".github/readme/agent-at-work.png" alt="Claude filling in a range request on Acme Rockets' Mission Control: Stage II S2-04, a static fire on 10 December at 10:00, its pointer in the notes, with Claude and Take over beside the address">
 </p>
 
 Browse with sign-ins of your own, and let an agent work in a tab you can watch and take over. Mark a spot on a page and send it to a conversation with your notes.
@@ -40,15 +40,15 @@ On a site you are building on this computer, notes also include the component an
 
 ## Watch an agent work
 
-Agent tabs open in the background, marked with the agent's icon. Open one to watch: a coloured edge marks agent control, a pointer shows clicks, and the line under the address bar shows its latest action.
+Agent tabs open in the background, marked with the agent's icon. Open one to watch: a coloured edge marks agent control, a pointer shows clicks, and the agent's name beside the address opens what it did.
 
-![The Range page in Claude's tab, its form filled in for a Stage II static fire, a coloured edge round the page and Typed into Notes for the range officer under the address bar](screenshots/1-agent-at-work.png)
+![The Range page in Claude's tab, its form filled in for a Stage II static fire, a coloured edge round the page, and Claude and Take over beside the address](screenshots/1-agent-at-work.png)
 
 ## Take over
 
-The working banner goes away two seconds after the last call. Click or type in the page to take over, including between calls. The agent waits until you press **Resume**. Its tabs stay open after it leaves, until you close them.
+Press **Take over** beside the address, or click or type in the page, including between calls. The agent waits until you press **Resume**. Its tabs stay open after it leaves, until you close them.
 
-![The same form after the person took over: the line says You took over from Claude, the minutes changed to 120, and Resume waits at the right](screenshots/2-take-over.png)
+![The same form after the person took over: a hand beside Claude's name, the minutes changed to 120, and Resume beside the address](screenshots/2-take-over.png)
 
 ## Say what an agent may do
 
