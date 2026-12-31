@@ -82,7 +82,7 @@ test("away from its computer, a tab's page has no place here: the stage draws wh
   expect(away.textContent).toBe("The card");
 });
 
-test("away from its computer, the page's place says where the page shows and offers it on this device alone; who works there is the agent's bar's", async () => {
+test("away from its computer, the page's place says where the page shows and offers it on this device alone; who works there is said beside the address", async () => {
   const openExternal = vi.fn(async () => {});
   const card = draw(
     <TabCard

@@ -163,6 +163,76 @@ test("what the page's DOM says of its nodes: a hidden one is gone, a field's val
   ]);
 });
 
+test("a board and a card that take clicks are each one to act on, and so is what they hold that takes them too", () => {
+  const box = (id: string, parentId: string, dom: number, childIds: string[]) =>
+    node(id, "generic", "", { parentId, backendDOMNodeId: dom, childIds });
+  const tree: AxNode[] = [
+    node("1", "RootWebArea", "Board", { childIds: ["2"] }),
+    box("2", "1", 10, ["3", "4"]),
+    // A card with a star of its own.
+    box("3", "2", 20, ["31", "32"]),
+    node("31", "StaticText", "Fix the pump", { parentId: "3" }),
+    box("32", "3", 21, ["33"]),
+    node("33", "StaticText", "★", { parentId: "32" }),
+    // A card wrapped twice, holding a box with no words.
+    box("4", "2", 30, ["41"]),
+    box("41", "4", 31, ["42", "43"]),
+    box("42", "41", 32, []),
+    node("43", "StaticText", "Paint the hull", { parentId: "41" }),
+  ];
+  const { lines } = outlineOf(tree, {
+    maxChars: 10_000,
+    factsOf: () => ({ clickable: true }),
+  });
+  expect(written(lines)).toEqual([
+    'clickable "Fix the pump ★ Paint the hull" @10',
+    '  clickable "Fix the pump ★" @20',
+    '    clickable "★" @21',
+    '  clickable "Paint the hull" @31',
+  ]);
+});
+
+test("a picture's card is one to act on beside the button on it", () => {
+  const tree: AxNode[] = [
+    node("1", "RootWebArea", "Photos", { childIds: ["2"] }),
+    node("2", "generic", "", { parentId: "1", backendDOMNodeId: 11, childIds: ["3", "4"] }),
+    node("3", "img", "Sunset over the harbour", { parentId: "2", backendDOMNodeId: 12 }),
+    node("4", "generic", "", { parentId: "2", backendDOMNodeId: 21, childIds: ["5"] }),
+    node("5", "StaticText", "♥", { parentId: "4" }),
+  ];
+  const { lines } = outlineOf(tree, {
+    maxChars: 10_000,
+    factsOf: (id) => (id % 10 === 1 ? { clickable: true } : {}),
+  });
+  expect(written(lines)).toEqual([
+    'clickable "♥" @11',
+    '  img "Sunset over the harbour"',
+    '  clickable "♥" @21',
+  ]);
+});
+
+test("what takes clicks inside a heading or a region of the same name is one to act on", () => {
+  const tree: AxNode[] = [
+    node("1", "RootWebArea", "Page", { childIds: ["2", "3"] }),
+    node("2", "heading", "Details", { parentId: "1", backendDOMNodeId: 10, childIds: ["21"] }),
+    node("21", "generic", "", { parentId: "2", backendDOMNodeId: 11, childIds: ["22"] }),
+    node("22", "StaticText", "Details", { parentId: "21" }),
+    node("3", "region", "Refresh", { parentId: "1", backendDOMNodeId: 20, childIds: ["31"] }),
+    node("31", "generic", "", { parentId: "3", backendDOMNodeId: 21, childIds: ["32"] }),
+    node("32", "StaticText", "Refresh", { parentId: "31" }),
+  ];
+  const { lines } = outlineOf(tree, {
+    maxChars: 10_000,
+    factsOf: (id) => (id % 10 === 1 ? { clickable: true } : {}),
+  });
+  expect(written(lines)).toEqual([
+    'heading "Details"',
+    '  clickable "Details" @11',
+    'region "Refresh"',
+    '  clickable "Refresh" @21',
+  ]);
+});
+
 test("a control's value comes from its field when its accessibility has none: a slider's position", () => {
   const tree: AxNode[] = [
     node("1", "RootWebArea", "Form", { childIds: ["7"] }),

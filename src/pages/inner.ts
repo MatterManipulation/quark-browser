@@ -2,6 +2,7 @@
 // core, the person's answers, and Browser's own way to a page.
 import type { WebFailed, WebHandle } from "@matter/sdk";
 import type { Person, Quark } from "@matter/sdk/backend";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FiberHandle from "effect/FiberHandle";
@@ -17,7 +18,7 @@ import type { PageCore } from "../core.js";
 import { emulate } from "../devtools/emulation.js";
 import { DialogOpened, type Link, type LinkFailure, viewport } from "../devtools/link.js";
 import { type Mirror, newDocument } from "../devtools/mirror.js";
-import { type ChromeIdentity, enable } from "../devtools/reads.js";
+import { attend, type ChromeIdentity, enable } from "../devtools/reads.js";
 import { goTo } from "../devtools/steps.js";
 import { logged, SurfaceGone } from "../failures.js";
 import type { Grants } from "../grants.js";
@@ -46,6 +47,8 @@ export interface Inner {
   /** Cards asking whether an agent may open a page not made yet: they stand
    * on the person's answers, as a page's consent cards do on its `changes`. */
   readonly opening: FiberSet.FiberSet;
+  /** The cards up that ask about a site, each by its `siteKey`, and what closes it. */
+  readonly siteCards: Ref.Ref<ReadonlyMap<Deferred.Deferred<void>, string>>;
   readonly events: PubSub.PubSub<PageEvent>;
   /** Matter's theme, as Browser's windows say it: the colour of its windows
    * (`#rrggbb`), which pictures are taken over. */
@@ -133,6 +136,9 @@ const dialogOpened = (surface: Surface) =>
     Effect.andThen(Effect.fail(new DialogOpened())),
   );
 
+/** How many links were made in this run: each names its page objects its own. */
+let links = 0;
+
 /** A link to the page that sends each command for `revisionOf` the page;
  * `refused` says what Matter's refusal of one is to the sender. */
 export const linkTo = (
@@ -158,6 +164,7 @@ export const linkTo = (
     ),
   mirror: Ref.get(surface.mirror),
   remember: remember(surface),
+  objects: `browser-${++links}`,
   dialogOpened: dialogOpened(surface),
   drawn: SubscriptionRef.get(surface.record).pipe(Effect.map(drawnOf)),
 });
@@ -262,12 +269,15 @@ const setUp = (inner: Inner, surface: Surface, revision: string) => {
   const attempt = (expected: string): Effect.Effect<void, LinkFailure> =>
     Effect.gen(function* () {
       const link = linkTo(inner, surface, Effect.succeed(expected), Effect.fail);
-      const { pending, size, fit } = yield* SubscriptionRef.get(surface.record);
+      const { size, fit, driver, attended } = yield* SubscriptionRef.get(surface.record);
+      // A page made for an agent loads as one that is seen.
+      const seen = attended ?? driver.kind === "agent";
       const known = yield* Ref.get(inner.identity);
       // Directives, DevTools domains, init scripts, and any custom page size run
       // in one batch before the first navigation starts.
       const identity = yield* enable(link, known, [
         apply(inner, surface),
+        ...(seen ? [attend(link)] : []),
         ...(typeof size === "object" ? [emulate(link, size, fit)] : []),
       ]);
       if (!known && identity) yield* Ref.set(inner.identity, identity);
@@ -275,14 +285,25 @@ const setUp = (inner: Inner, surface: Surface, revision: string) => {
       // Kept until the page commits there or fails to: a guest drawn anew
       // before then (a window restoring, the place that asks moving) is set up
       // again and goes there, never left blank and loading.
+      const { pending } = yield* SubscriptionRef.get(surface.record);
       if (pending) {
-        const error = yield* goTo(link, pending);
-        if (error) {
+        const going = yield* Effect.forkChild(goTo(link, pending), { startImmediately: true });
+        yield* change(surface, (record) => ({
+          ...record,
+          setup: { state: "running", asked: true },
+        }));
+        const error = yield* Fiber.join(going);
+        // The person may have gone elsewhere, or stopped it, meanwhile.
+        if (error && (yield* SubscriptionRef.get(surface.record)).pending === pending) {
           yield* change(surface, ({ pending: _pending, ...record }) => record);
           yield* loadFailed(surface, pending, error);
         }
       }
-      yield* change(surface, (record) => ({ ...record, setup: { state: "ready" } }));
+      yield* change(surface, (record) => ({
+        ...record,
+        attended: record.attended ?? seen,
+        setup: { state: "ready" },
+      }));
     });
 
   return Effect.gen(function* () {
@@ -340,7 +361,22 @@ export const setUpIfNeeded = (inner: Inner, surface: Surface) =>
     ),
   );
 
-/** The person's answers changed: every change and consent card that stood on
+/** A site in a profile, as cards and answers about it are told apart. */
+export const siteKey = (profile: string, site: string) => `${profile} ${site}`;
+
+/** The person allowed more, written: nothing that goes on ends for it, and
+ * Matter hears what follows for each page. Where it is agents they always
+ * allow, on `site` (its `siteKey`), the cards that ask about that site close,
+ * and their agents ask anew, as their modes then say. */
+export const answersAllow = (inner: Inner, site?: string) =>
+  Effect.gen(function* () {
+    for (const [close, asked] of yield* Ref.get(inner.siteCards))
+      if (asked === site) yield* Deferred.succeed(close, undefined);
+    for (const surface of (yield* Ref.get(inner.surfaces)).values())
+      yield* configure(inner, surface);
+  });
+
+/** The person's answers changed otherwise: every change and consent card that stood on
  * them ends, and Matter hears what follows for each page. Whoever writes an
  * answer says so here once it is written, so what it ends has ended before
  * the writer goes on. */

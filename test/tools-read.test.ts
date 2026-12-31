@@ -480,3 +480,33 @@ it.effect("cursor reads on in a fresh read of the page, headed with what Matter 
     expect(more).toContain('button "Sign out"');
   }),
 );
+
+it.effect(
+  "a page too large to read never has its tree asked for, which would cut Matter off from every page: each read says so, and an action that what changed can't be told",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* browserRig;
+      const { tab } = yield* open(r, own);
+      yield* r.calling(own, r.tools.snapshot({ tab }));
+      r.core.sent.length = 0;
+      r.core.knobs.instead = ({ method, params }) =>
+        method === "Runtime.evaluate" && String(params.expression).includes("createTreeWalker")
+          ? Effect.succeed({ result: { value: true } })
+          : undefined;
+      const said = "This page is too large to read here.";
+      for (const input of [{ tab }, { tab, find: "zebra" }, { tab, of: "text" }, { tab, of: "s1" }])
+        expect((yield* r.calling(own, r.tools.snapshot(input))).split("\n")[1]).toContain(said);
+      const acted = yield* through(
+        r.calling(own, r.tools.act({ tab, action: "click", ref: "e1" })),
+      );
+      expect(acted).toContain(`What changed can't be told. ${said}`);
+      // What it held before isn't said to be gone, nor this as words of the page.
+      expect(acted).not.toContain("\n- ");
+      expect(r.core.sent.map((each) => each.method)).not.toContain("Accessibility.getFullAXTree");
+      // Small again, it is read again.
+      r.core.knobs.instead = () => undefined;
+      const again = yield* r.calling(own, r.tools.snapshot({ tab, of: "s3" }));
+      expect(again).toContain("+ e1 button");
+      expect(again).not.toContain("too large");
+    }),
+);
