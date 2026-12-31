@@ -34,6 +34,7 @@ const NAVIGATED: Record<Exclude<WebNavigation["kind"], "url">, string> = {
 const going = (to: WebNavigation): Change => ({
   what: to.kind === "url" ? `go to ${to.url}` : NAVIGATED[to.kind],
   ...(to.kind === "url" ? { to: to.url } : {}),
+  leaves: to.kind === "url" || to.kind === "stop",
 });
 
 /** Where the page went on and its directives stopped it, as the agent hears it. */
@@ -168,6 +169,12 @@ const carried = (inner: Inner, surface: Surface, to: WebNavigation) =>
 export const go = (inner: Inner, handle: WebHandle, to: WebNavigation, actor: OwnActor) =>
   ownChanges(inner, handle, actor, going(to), ({ surface }) =>
     FiberHandle.clear(surface.going).pipe(
+      // Where a page that hasn't come was to go no longer stands.
+      Effect.andThen(
+        change(surface, ({ pending, ...record }) =>
+          pending && !going(to).leaves ? { ...record, pending } : record,
+        ),
+      ),
       Effect.andThen(FiberHandle.run(surface.going, carried(inner, surface, to))),
       Effect.asVoid,
     ),
