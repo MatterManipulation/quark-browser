@@ -2,6 +2,7 @@
 // core, the person's answers, and Browser's own way to a page.
 import type { WebFailed, WebHandle } from "@matter/sdk";
 import type { Person, Quark } from "@matter/sdk/backend";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FiberHandle from "effect/FiberHandle";
@@ -46,6 +47,8 @@ export interface Inner {
   /** Cards asking whether an agent may open a page not made yet: they stand
    * on the person's answers, as a page's consent cards do on its `changes`. */
   readonly opening: FiberSet.FiberSet;
+  /** The cards up that ask about a site, each by its `siteKey`, and what closes it. */
+  readonly siteCards: Ref.Ref<ReadonlyMap<Deferred.Deferred<void>, string>>;
   readonly events: PubSub.PubSub<PageEvent>;
   /** Matter's theme, as Browser's windows say it: the colour of its windows
    * (`#rrggbb`), which pictures are taken over. */
@@ -358,7 +361,22 @@ export const setUpIfNeeded = (inner: Inner, surface: Surface) =>
     ),
   );
 
-/** The person's answers changed: every change and consent card that stood on
+/** A site in a profile, as cards and answers about it are told apart. */
+export const siteKey = (profile: string, site: string) => `${profile} ${site}`;
+
+/** The person allowed more, written: nothing that goes on ends for it, and
+ * Matter hears what follows for each page. Where it is agents they always
+ * allow, on `site` (its `siteKey`), the cards that ask about that site close,
+ * and their agents ask anew, as their modes then say. */
+export const answersAllow = (inner: Inner, site?: string) =>
+  Effect.gen(function* () {
+    for (const [close, asked] of yield* Ref.get(inner.siteCards))
+      if (asked === site) yield* Deferred.succeed(close, undefined);
+    for (const surface of (yield* Ref.get(inner.surfaces)).values())
+      yield* configure(inner, surface);
+  });
+
+/** The person's answers changed otherwise: every change and consent card that stood on
  * them ends, and Matter hears what follows for each page. Whoever writes an
  * answer says so here once it is written, so what it ends has ended before
  * the writer goes on. */

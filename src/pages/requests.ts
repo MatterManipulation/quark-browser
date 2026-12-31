@@ -17,7 +17,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { siteName, siteOf } from "../addresses.js";
 import { logged } from "../failures.js";
 import { usesOf } from "../model.js";
-import { answersChanged, change, type Inner } from "./inner.js";
+import { answersAllow, answersChanged, change, type Inner } from "./inner.js";
 import type { Surface } from "./surface.js";
 
 type Request<K extends WebRequestOfPage["kind"]> = Extract<WebRequestOfPage, { kind: K }>;
@@ -43,7 +43,7 @@ const permission = (inner: Inner, surface: Surface, request: Request<"permission
         (each) => inner.grants.set(surface.profile.id, request.site, each, allow),
         { discard: true },
       ).pipe(
-        Effect.andThen(answersChanged(inner)),
+        Effect.andThen(allow ? answersAllow(inner) : answersChanged(inner)),
         Effect.catch((failure) =>
           Effect.logWarning("An answer about a site wasn't saved").pipe(
             Effect.annotateLogs({ problem: logged(failure) }),
