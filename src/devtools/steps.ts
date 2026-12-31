@@ -23,6 +23,7 @@ import type { EditAction } from "../model.js";
 import type { Box } from "../outline.js";
 import type { Point, WebAction, WebWait } from "../pages/model.js";
 import {
+  CONTENT_QUIET,
   COVERING,
   EDIT,
   EDIT_WORDS,
@@ -279,6 +280,13 @@ export const pollQuiet = (link: Link, needMs: number, activeNeedMs = needMs) =>
           ? { done: sample.done, idle: sample.idle, active: sample.active === true }
           : { done: needMs >= 0, idle: Math.max(0, needMs), active: false },
     ),
+  );
+
+/** Whether the page's content has stayed as it was since last asked: false the first time. */
+export const contentQuiet = (link: Link) =>
+  isolated(link).pipe(
+    Effect.flatMap((contextId) => evaluate<boolean>(link, `(${CONTENT_QUIET})()`, { contextId })),
+    Effect.map((quiet) => quiet === true),
   );
 
 /** Waits in the page, without polling, for its text to show or go, up to `ms`. */
