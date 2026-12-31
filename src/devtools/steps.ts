@@ -65,7 +65,7 @@ import {
   type Viewport,
   viewport,
 } from "./link.js";
-import { describe } from "./reads.js";
+import { describe, isFirst } from "./reads.js";
 
 /** The element the page draws at a point of its view, as DevTools' hit
  * test finds it in its document (`src/drawn.ts`). */
@@ -656,7 +656,7 @@ export const goBy = Effect.fn(function* (link: Link, by: -1 | 1) {
     currentIndex: number;
     entries: { id: number; url: string }[];
   }>("Page.getNavigationHistory");
-  const entry = entries[currentIndex + by];
+  const entry = by < 0 && isFirst(currentIndex, entries) ? undefined : entries[currentIndex + by];
   if (!entry) return undefined;
   yield* link.send("Page.navigateToHistoryEntry", { entryId: entry.id });
   return entry.url;

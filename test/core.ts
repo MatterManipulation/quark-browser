@@ -674,8 +674,8 @@ export function fakeCore() {
                   audible: false,
                 },
                 url: "",
-                history: [],
-                index: -1,
+                history: ["about:blank"],
+                index: 0,
                 documents: 0,
                 directives: {},
                 clicked: [],
@@ -826,8 +826,8 @@ export function fakeCore() {
       const page = need(handle);
       change(handle, { attached: false, document: undefined }, true);
       page.url = "";
-      page.history = [];
-      page.index = -1;
+      page.history = ["about:blank"];
+      page.index = 0;
       draw(handle);
     },
     /** Matter's word on the surface changes (its sound, its crash). */
