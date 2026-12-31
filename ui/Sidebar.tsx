@@ -30,6 +30,7 @@ import type { BrowserView, TabView } from "../src/view.js";
 import { profileTone } from "./format.js";
 import { AgentMark, Favicon, Icon } from "./icons.js";
 import { NewTab } from "./NewTab.js";
+import { useNewTabField } from "./NewTabField.js";
 import { PhoneRow } from "./PhoneRow.js";
 import { RecordingMark } from "./Recording.js";
 import { TabActions } from "./TabActions.js";
@@ -89,12 +90,15 @@ export function Sidebar({
   const [query, setQuery] = useState("");
   // A pick puts a drawer lying over the page away, the focus going on to it.
   const { picked } = useSidebar();
+  const { hold } = useNewTabField();
   const everywhere = useEverywhere(browserService.view);
   const unreached = useUnreached();
   const isAway = ({ on }: { on: string }) => unreached.some((each) => each.on === on);
   const create = () => {
+    // Held for the new tab, the focus isn't for the page before it.
+    const held = hold();
     onNew();
-    picked();
+    if (!held) picked();
   };
   const own = (away: boolean) => (
     <Tabs
@@ -231,7 +235,9 @@ function started(computer: Everywhere<BrowserView>): Everywhere<BrowserView> {
 function NewTabOn({ name, create }: { name: string; create?: () => void }) {
   const navigate = useNavigate<typeof views>();
   const { picked } = useSidebar();
+  const { hold } = useNewTabField();
   const there = () => {
+    hold();
     navigate("browse", { new: true });
     picked();
   };

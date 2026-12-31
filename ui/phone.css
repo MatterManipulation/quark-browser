@@ -27,6 +27,20 @@
   font-size: var(--matter-size-small);
 }
 
+/* What has the focus from a press on New tab until the tab's address does: out of
+   sight, and as large as an iPhone needs not to zoom to it. */
+.browser-new-tab-field {
+  position: fixed;
+  inset: 0 auto auto 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  font-size: 16px;
+  pointer-events: none;
+}
+
 /* —— A row: a tab, or what can be done to one —— */
 
 .browser-phone-row {

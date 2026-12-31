@@ -2,7 +2,7 @@
 // they type, with their open tabs and the pages they visited suggested as
 // they go. Enter opens the highlighted one, Escape puts the address back.
 import { useRead } from "@matter/sdk/window";
-import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { isLocalHost, shownAddress } from "../src/addresses.js";
 import { SEARCH_ENGINES, type SearchEngine } from "../src/model.js";
@@ -21,6 +21,7 @@ export function AddressBar({
   url,
   engine,
   focusRequest,
+  typed: typedBefore,
   profile,
   onGo,
   onSwitch,
@@ -33,6 +34,8 @@ export function AddressBar({
   engine: SearchEngine;
   /** Changes when something asks the bar to take focus, as a new tab does. */
   focusRequest: number;
+  /** What was typed for it before it was there, asked once it has the focus. */
+  typed?: () => string;
   /** The profile whose open tabs and history supply suggestions. */
   profile: string | undefined;
   /** Goes to an address or search: `text` as typed, or a suggestion's `url`. */
@@ -79,10 +82,15 @@ export function AddressBar({
         ? (suggested.last ?? [])
         : [];
 
+  const goOn = useEffectEvent(() => {
+    const before = typedBefore?.();
+    if (before) type(before);
+  });
   useEffect(() => {
     if (focusRequest === 0) return;
     input.current?.focus();
     input.current?.select();
+    goOn();
   }, [focusRequest]);
 
   // A page that moves on while the person isn't typing shows its new address.

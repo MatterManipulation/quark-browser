@@ -23,6 +23,7 @@ import { AddressBar } from "./AddressBar.js";
 import { AgentBar } from "./AgentBar.js";
 import { errorPage, waitsThere } from "./format.js";
 import { Favicon } from "./icons.js";
+import { useNewTabField } from "./NewTabField.js";
 import { OverPageContext } from "./over.js";
 import { pageLines } from "./PhoneRow.js";
 import { SiteMark } from "./SiteMark.js";
@@ -66,6 +67,7 @@ export function PhoneTab({
   // A new tab is for an address: its page opens in the bar.
   const blank = tab?.url === "about:blank";
   const inSight = useWindowInSight();
+  const { typed } = useNewTabField();
   const recent = useRead(
     browserService.pages,
     tab && blank ? { profile: tab.profile, query: "" } : undefined,
@@ -173,6 +175,7 @@ export function PhoneTab({
             engine={search}
             key={tab?.id}
             focusRequest={blank && inSight ? 1 : 0}
+            typed={typed}
             profile={(tab ? profile : view.profiles.find((each) => each.default))?.id}
             fills
             onGo={go}

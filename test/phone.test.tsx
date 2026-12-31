@@ -5,10 +5,11 @@
 import { testClient, testFrame, testPeers } from "@matter/testing";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { browserService } from "../src/service.js";
 import type { TabView } from "../src/view.js";
 import { BrowsePlace } from "../ui/BrowsePlace.js";
+import ui from "../ui/index.js";
 import { Layout } from "../ui/Layout.js";
 import { PhoneTab, standing } from "../ui/PhoneTab.js";
 import { Sidebar } from "../ui/Sidebar.js";
@@ -28,6 +29,7 @@ let root: Root | undefined;
 afterEach(() => {
   act(() => root?.unmount());
   vi.useRealTimers();
+  vi.restoreAllMocks();
   document.body.replaceChildren();
   root = undefined;
 });
@@ -41,8 +43,9 @@ async function draw(
   const peers = testPeers([{ ...own, here: false }, ...others], { views });
   const at = { view: "browse" as const, params: {} };
   root ??= createRoot(document.body.appendChild(document.createElement("div")));
-  await act(async () => root?.render(frame.wrap(peers.window(node, { at }).element)));
-  return frame;
+  const win = peers.window(node, { at });
+  await act(async () => root?.render(frame.wrap(win.element)));
+  return { ...frame, navigate: win.navigate };
 }
 const agent = { id: "claude", name: "Claude" };
 const agents: Partial<TabView> = {
@@ -452,6 +455,150 @@ test("New tab on a phone goes to the tab's page once it opened, and stays at the
   studio.run.on(browserService.open, () => ({ id: "cc" }) as never);
   await act(async () => frame.actions().dock?.onSelect?.());
   expect(shows(frame)).toBe("tab");
+});
+
+let phoneSays = "";
+beforeEach(() => {
+  phoneSays = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)";
+});
+/** Browser's places on a phone, at the list, and what has the focus as it moves:
+ * an iPhone's keyboard comes for a field that takes it in the press itself, and
+ * stays while it goes from field to field. */
+const atList = async (...computers: Parameters<typeof draw>[0]) => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue(phoneSays);
+  const [studio] = computers;
+  const View = ui.View;
+  if (!View) throw new Error("No Browser view");
+  const frame = await draw(computers, <View client={testClient()} />);
+  const held: (Element | null)[] = [];
+  const hear = ({ target }: Event) => held.push(target as Element);
+  document.addEventListener("focusin", hear);
+  return {
+    frame,
+    held,
+    field: () => document.activeElement as HTMLInputElement,
+    /** What is typed in the field that has the focus. */
+    type: (text: string) =>
+      act(async () => {
+        const field = document.activeElement as HTMLInputElement;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+          field,
+          text,
+        );
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      }),
+    /** The new tab comes, as its computer says it. */
+    comes: (id: string) =>
+      act(async () =>
+        studio.run.set(browserService.view, {
+          ...studio.view,
+          tabs: [...studio.view.tabs, tabOf({ id, url: "about:blank", title: "" })],
+        }),
+      ),
+  };
+};
+const isField = (each: Element | null) => each instanceof HTMLInputElement;
+const address = () => document.querySelector(".matter-sidebar-main .browser-address-input");
+
+test.each(["New tab", "New tab in Work", "New tab on studio"])(
+  "%s on a phone has a field take the focus in the press itself, and the tab's address goes on from it with what was typed",
+  async (name) => {
+    const profiles = [
+      { id: DEFAULT_ID, name: "Default", default: true as const },
+      { id: WORK_ID, name: "Work" },
+    ];
+    const studio = computer("studio", [orders], 0, [], undefined, profiles as never);
+    const tower = computer("tower", [tabOf({ id: "tt" })]);
+    let answer = (_: { id: string }) => {};
+    studio.run.on(
+      browserService.open,
+      () => new Promise((done) => (answer = done as never)) as never,
+    );
+    const { frame, held, field, type, comes } = await atList(studio, tower);
+    const { dock, more } = frame.actions();
+    const inMenu = more.flat().find(({ label }) => label === name);
+    await act(async () => {
+      if (name === "New tab") dock?.onSelect?.();
+      else if (inMenu) (inMenu as { onSelect(): void }).onSelect();
+      else button(name)?.click();
+      // Before anything the computer answers.
+      expect(isField(field())).toBe(true);
+    });
+    expect(shows(frame)).toBe("list");
+    await type("shop");
+    // Another press while it opens changes nothing.
+    await act(async () => dock?.onSelect?.());
+    await act(async () => answer({ id: "bnewtab01" }));
+    await comes("bnewtab01");
+    expect(shows(frame)).toBe("tab");
+    expect(field()).toBe(address());
+    expect(field().value).toBe("shop");
+    expect(held.every(isField)).toBe(true);
+  },
+);
+
+test.each(["comes", "fails"])(
+  "New tab on another computer has a field take the focus in the press itself, until its tab %s",
+  async (how) => {
+    const studio = computer("studio", [orders]);
+    const { frame, field, type, comes } = await atList(
+      studio,
+      computer("tower", [tabOf({ id: "tt" })]),
+    );
+    await act(async () => {
+      button("New tab on tower")?.click();
+      expect(isField(field())).toBe(true);
+    });
+    await type("shop");
+    // The window goes there asking for one, as `navigate` on that computer does.
+    studio.run.on(browserService.open, () => {
+      if (how === "fails") throw new Error("No room");
+      return { id: "bnewtab01" } as never;
+    });
+    await act(async () => frame.navigate({ view: "browse", params: { new: true } }));
+    if (how === "fails") return expect(isField(field())).toBe(false);
+    await comes("bnewtab01");
+    expect(field()).toBe(address());
+    expect(field().value).toBe("shop");
+  },
+);
+
+test("a new tab that couldn't be opened on a phone gives the focus back, and keeps nothing typed for the next", async () => {
+  const studio = computer("studio", [orders]);
+  const { frame, field, type, comes } = await atList(studio);
+  let fail = (_: Error) => {};
+  studio.run.on(browserService.open, () => new Promise((_, no) => (fail = no)) as never);
+  const row = button("Orders");
+  row?.focus();
+  await act(async () => frame.actions().dock?.onSelect?.());
+  await type("lost");
+  await act(async () => fail(new Error("No room")));
+  expect(shows(frame)).toBe("list");
+  expect(field()).toBe(row);
+  studio.run.on(browserService.open, () => ({ id: "bnewtab01" }) as never);
+  await act(async () => frame.actions().dock?.onSelect?.());
+  await comes("bnewtab01");
+  expect(field()).toBe(address());
+  expect(field().value).toBe("");
+});
+
+test("New tab on an Android phone leaves the focus alone until the tab's address takes it", async () => {
+  phoneSays = "Mozilla/5.0 (Linux; Android 16; SM-S928B; wv)";
+  const studio = computer("studio", [orders]);
+  studio.run.on(browserService.open, () => ({ id: "bnewtab01" }) as never);
+  const { frame, held, field, comes } = await atList(studio);
+  await act(async () => {
+    frame.actions().dock?.onSelect?.();
+    expect(held).toEqual([]);
+  });
+  await comes("bnewtab01");
+  expect(field()).toBe(address());
+});
+
+test("a tab opened by an agent or at its computer takes no focus on a phone's list", async () => {
+  const { held, comes } = await atList(computer("studio", [orders]));
+  await comes("bnewtab01");
+  expect(held).toEqual([]);
 });
 
 test("a tab an agent drives can be taken over from a phone whether or not the agent acts right then", async () => {

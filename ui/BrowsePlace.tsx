@@ -42,6 +42,7 @@ import { Icon } from "./icons.js";
 import { useOnPhone } from "./Layout.js";
 import { useAwayPlace } from "./LocalView.js";
 import { moreGroups } from "./more-menu.js";
+import { useNewTabField } from "./NewTabField.js";
 import { Hung, OverPageContext } from "./over.js";
 import { PageActions, pageMenuGroups } from "./PageMenu.js";
 import { NARROW_TOOLBAR, PageTools, useNarrow } from "./PageTools.js";
@@ -75,6 +76,7 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
   // There the tab is a page of its own, over the list (`Layout`).
   const phone = useOnPhone();
   const { showList } = useSidebar();
+  const { giveBack } = useNewTabField();
   const view = useLive(browserService.view);
   const [search] = useSetting(settings.search);
   const markNoteCall = useCall(browserService.markNote);
@@ -253,7 +255,7 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
     setProblem(undefined);
     try {
       const opened = await openCall.run(input);
-      if (!opened.ok) return;
+      if (!opened.ok) return opened.reason === "busy" ? undefined : giveBack();
       const { id } = opened.value;
       navigate("browse", { tab: id });
       if (!input.url && !input.text) setFocusRequest((count) => count + 1);

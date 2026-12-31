@@ -5,6 +5,7 @@ import type { LayoutProps } from "@matter/sdk/window";
 import { useCall, useHere, useLive, useNavigate } from "@matter/sdk/window";
 import { SidebarLayout, useInHand, useSidebar } from "@matter/ui";
 import { browserService } from "../src/service.js";
+import { NewTabField, useNewTabField } from "./NewTabField.js";
 import { Sidebar } from "./Sidebar.js";
 import type { views } from "./views.js";
 
@@ -18,7 +19,9 @@ export function Layout(props: LayoutProps<typeof views>) {
   const phone = useOnPhone();
   const { place, children } = props;
   return phone && (place.view === "browse" || place.view === "history") ? (
-    <SidebarLayout sidebar={<Tabs {...props} />}>{children}</SidebarLayout>
+    <NewTabField>
+      <SidebarLayout sidebar={<Tabs {...props} />}>{children}</SidebarLayout>
+    </NewTabField>
   ) : (
     children
   );
@@ -27,14 +30,17 @@ export function Layout(props: LayoutProps<typeof views>) {
 function Tabs({ place, client }: LayoutProps<typeof views>) {
   const navigate = useNavigate<typeof views>();
   const { picked } = useSidebar();
+  const { hold, giveBack } = useNewTabField();
   const { tabs, profiles } = useLive(browserService.view);
   const opening = useCall(browserService.open);
   const closing = useCall(browserService.close);
   const front = place.view === "browse" ? place.params.tab : undefined;
   const show = (tab: string) => navigate("browse", { tab });
   const openNew = async (profile: string | undefined) => {
+    hold();
     const opened = await opening.run(profile ? { profile } : {});
-    if (!opened.ok) return;
+    // A press while one opens starts nothing, and ends nothing.
+    if (!opened.ok) return opened.reason === "busy" ? undefined : giveBack();
     show(opened.value.id);
     picked();
   };
