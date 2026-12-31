@@ -5,7 +5,7 @@ description: Matter's web browser for working with agents on web pages, where th
 
 # Browser
 
-Use Browser so the person can see your work. Your tabs open in the background, marked as yours. If Browser is closed, its window opens on your tab. The person's click or keystroke takes the tab over, including between calls. The working banner ends two seconds after the last call. From another of their computers they see a `localhost` page as their own copy of it, beside your tab: it may stand elsewhere than yours, and nothing they do in it reaches your tab.
+Use Browser so the person can see your work. Your tabs open in the background, marked as yours. If Browser is closed, its window opens on your tab. The person's click or keystroke takes the tab over, including between calls. From another of their computers they see a `localhost` page as their own copy of it, beside your tab: it may stand elsewhere than yours, and nothing they do in it reaches your tab.
 
 Your `matter_browser_*` tools work this computer's Browser. For Browser on another of the person's computers, call each through `matter_quark_call` with quark `browser`, `on` that computer as `matter_computers` names it, and as `operation` what follows `matter_browser_` (`wait_for` for `matter_browser_wait_for`).
 
