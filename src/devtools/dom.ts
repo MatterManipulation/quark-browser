@@ -92,20 +92,25 @@ export interface DomSnapshot {
 /** The computed styles a snapshot is asked for, in the order `layoutOf` reads them. */
 export const SNAPSHOT_STYLES = ["opacity", "display", "white-space"] as const;
 
-/** What a node's attributes say of it: whether it holds a secret, its value
- * (a secret's never), and the name its alt text or file gives it. */
-function attributeFacts(
-  attributes: readonly number[],
-  strings: DomSnapshot["strings"],
-  value: string | undefined,
-): NodeFacts {
-  const found: NodeFacts = {};
-  const attribute = (name: string) => {
+/** Fields a page hides at opacity 0 to draw its own in their place. */
+const DRAWN_OVER = /^(checkbox|radio|file)$/i;
+
+/** Reads a node's attributes by name. */
+const attributeOf =
+  (attributes: readonly number[], strings: DomSnapshot["strings"]) => (name: string) => {
     for (let pair = 0; pair + 1 < attributes.length; pair += 2)
       if (strings?.[attributes[pair] as number]?.toLowerCase() === name)
         return strings?.[attributes[pair + 1] as number] ?? "";
     return undefined;
   };
+
+/** What a node's attributes say of it: whether it holds a secret, its value
+ * (a secret's never), and the name its alt text or file gives it. */
+function attributeFacts(
+  attribute: ReturnType<typeof attributeOf>,
+  value: string | undefined,
+): NodeFacts {
+  const found: NodeFacts = {};
   if (
     attribute("type")?.toLowerCase() === "password" ||
     SECRET_AUTOCOMPLETE.test(attribute("autocomplete") ?? "")
@@ -149,8 +154,10 @@ function readDocument(
   );
   const fact = (index: number): NodeFacts => {
     const found: NodeFacts = {};
-    // Invisible: its own opacity or an ancestor's is 0.
-    for (let up = index, steps = 0; up >= 0 && steps < 200; up = parents[up] ?? -1, steps++)
+    const attribute = attributeOf(nodes.attributes?.[index] ?? [], strings);
+    // Invisible: its own opacity (but for a field drawn over) or an ancestor's is 0.
+    const from = DRAWN_OVER.test(attribute("type") ?? "") ? (parents[index] ?? -1) : index;
+    for (let up = from, steps = 0; up >= 0 && steps < 200; up = parents[up] ?? -1, steps++)
       if (opacity.get(up) === 0) {
         found.hidden = true;
         break;
@@ -161,7 +168,7 @@ function readDocument(
     if (preformatted.has(index)) found.pre = true;
     return {
       ...found,
-      ...attributeFacts(nodes.attributes?.[index] ?? [], strings, values.get(index)),
+      ...attributeFacts(attribute, values.get(index)),
     };
   };
   ids.forEach((node, index) => {

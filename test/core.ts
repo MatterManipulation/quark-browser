@@ -59,6 +59,8 @@ interface FakePage {
   /** The file field each node names (itself, its label's, the one inside
    * it), and what that field takes. */
   fileFields?: Record<number, { field: number; multiple?: boolean; accept?: string }>;
+  /** The label pressed for each checkbox or radio that isn't at its own middle. */
+  labels?: Record<number, number>;
   /** File fields the page let go of, as a re-render does: Browser may still hold them. */
   detached?: number[];
   /** What DevTools set on Browser's own file field, which the page never holds. */
@@ -324,7 +326,8 @@ export function fakeCore() {
       if (over !== undefined && over !== node && page.holds) {
         const same =
           page.holds.some(([outer, inner]) => outer === node && inner === over) ||
-          page.holds.some(([outer, inner]) => outer === over && inner === node);
+          page.holds.some(([outer, inner]) => outer === over && inner === node) ||
+          (args[2]?.value === true && page.labels?.[node] === over);
         if (!same) return "covered";
       }
       if (args[1]?.value && page.disabled.includes(node)) return "disabled";
@@ -479,7 +482,7 @@ export function fakeCore() {
       case "DOM.resolveNode":
         return { object: { objectId: `node-${params.backendNodeId}` } };
       case "DOM.getContentQuads": {
-        const node = Number(params.backendNodeId);
+        const node = Number(params.backendNodeId ?? String(params.objectId).slice(5));
         const [x, y, w, h] =
           node === BUTTON
             ? [10, 20, 80, 30]
@@ -513,6 +516,11 @@ export function fakeCore() {
         if (String(params.functionDeclaration).includes('input[type="file"]')) {
           const field = page.fileFields?.[Number(String(params.objectId).slice(5))];
           return { result: field ? { objectId: `node-${field.field}` } : { type: "object" } };
+        }
+        // The label a person presses for a checkbox, as an object of the page.
+        if (String(params.functionDeclaration).includes("offsetWidth")) {
+          const label = page.labels?.[Number(String(params.objectId).slice(5))];
+          return { result: label ? { objectId: `node-${label}` } : { type: "object" } };
         }
         // The element a noted mouse event reached, as an object of the page.
         if (params.returnByValue === false) {

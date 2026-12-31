@@ -57,6 +57,66 @@ it.effect(
     }),
 );
 
+it.effect(
+  "a click on a checkbox that something else is over, or too small to press, presses its label, and the landing check is of that press; one at its own middle is pressed there, its label never asked for, and other actions aim at the checkbox",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.opened(own);
+      const page = r.core.page(handle);
+      // The button stands for the field's label: pressed in its stead, at its middle.
+      page.labels = { [FIELD]: BUTTON };
+      page.holds = [];
+      let size = 20;
+      let covered = false;
+      let asked = 0;
+      r.core.knobs.instead = ({ method, params }) => {
+        if (String(params.functionDeclaration).includes("offsetWidth")) asked += 1;
+        if (method === "Accessibility.getPartialAXTree")
+          return Effect.succeed({
+            nodes: [{ nodeId: "1", role: { value: "checkbox" }, name: { value: "Keep" } }],
+          });
+        if (method === "DOM.getContentQuads" && params.backendNodeId === FIELD) {
+          const [right, bottom] = [100 + size, 105 + size];
+          return Effect.succeed({ quads: [[100, 105, right, 105, right, bottom, 100, bottom]] });
+        }
+        if (method === "DOM.getNodeForLocation" && covered && Number(params.y) > 100)
+          return Effect.succeed({ backendNodeId: BODY });
+        return undefined;
+      };
+      yield* through(acting(r, handle, click(FIELD)));
+      expect(r.core.inputs().at(-1)?.params).toMatchObject({ x: 110, y: 115 });
+      expect(asked).toBe(0);
+      // Clipped to a pixel, which a phone-size page draws smaller still.
+      size = 0.999;
+      yield* through(acting(r, handle, click(FIELD)));
+      expect(r.core.inputs().at(-1)?.params).toMatchObject({ x: 50, y: 35 });
+      size = 20;
+      // The page draws its own box over it.
+      covered = true;
+      yield* through(acting(r, handle, click(FIELD)));
+      expect(r.core.inputs().at(-1)?.params).toMatchObject({ x: 50, y: 35 });
+      expect(page.landing).toMatchObject({ target: FIELD, aimed: BUTTON, answers: [true] });
+      covered = false;
+      yield* through(acting(r, handle, { kind: "hover", target: { node: FIELD } }));
+      expect(r.core.inputs().at(-1)?.params).toMatchObject({ x: 110, y: 115 });
+      // Right after its label is found there, something else comes there.
+      size = 0.999;
+      const { lands } = r.core.knobs;
+      r.core.knobs.after = ({ method }) =>
+        Effect.sync(() => {
+          if (method === "DOM.getNodeForLocation") r.core.knobs.lands = () => BODY;
+        });
+      expect(yield* through(codeOf(acting(r, handle, click(FIELD))))).toBe("WEB_LANDED_ELSEWHERE");
+      r.core.knobs.lands = lands;
+      // Disabled, it isn't pressed by its label either.
+      page.disabled.push(FIELD);
+      const sent = r.core.inputs().length;
+      expect(yield* through(codeOf(acting(r, handle, click(FIELD))))).toBe("WEB_TARGET_DISABLED");
+      expect(r.core.inputs()).toHaveLength(sent);
+    }),
+);
+
 it.effect("a disabled element is said to be disabled, and nothing is sent to it", () =>
   Effect.gen(function* () {
     const r = yield* rig;

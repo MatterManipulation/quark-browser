@@ -29,6 +29,7 @@ import {
   EDITING,
   FOCUS,
   HELD_BACK,
+  LABEL_TO_PRESS,
   LANDED,
   LANDED_ON,
   PICTURE_IN_PICTURE,
@@ -105,9 +106,12 @@ const resolveOptional = (
 ): Effect.Effect<string | undefined, LinkFailure> =>
   objectOf(link, node).pipe(Effect.catchIf(commandFailed, () => Effect.succeed(undefined)));
 
-const quadsOf = (link: Link, node: number): Effect.Effect<{ quads: number[][] }, LinkFailure> =>
+/** An element, by its DOM node or as an object of the page. */
+type Of = { backendNodeId: number } | { objectId: string };
+
+const quadsOf = (link: Link, of: Of): Effect.Effect<{ quads: number[][] }, LinkFailure> =>
   link
-    .send<{ quads: number[][] }>("DOM.getContentQuads", { backendNodeId: node })
+    .send<{ quads: number[][] }>("DOM.getContentQuads", of)
     .pipe(Effect.catchIf(commandFailed, () => Effect.succeed({ quads: [] as number[][] })));
 
 const waitExpression = (until: WebWait, ms: number) =>
@@ -144,35 +148,22 @@ export const prepare = Effect.fn(function* (link: Link, node: number, checks: Ac
   return target;
 });
 
-/**
- * The point an action on `node` aims at, checked right before it goes: the
- * element brought into view, its box and middle in the viewport, that middle
- * hitting it or something inside it (not something over it), and any
- * pre-action checks (`checks`) and landing watch in one turn of the page.
- */
-export const aim = Effect.fn(function* (
+/** An element brought into view: its box and middle in the viewport, and what
+ * is at that middle. Nothing when it has no size or is out of view. */
+const spotOf = Effect.fn(function* (
   link: Link,
-  node: number,
-  checks: ActChecks = {},
-  withDescription = false,
-  readViewport: Effect.Effect<Viewport, LinkFailure> = viewport(link),
+  of: Of,
+  readViewport: Effect.Effect<Viewport, LinkFailure>,
 ) {
   // One Chromium can't scroll to or measure is found hidden below.
   yield* link
-    .send("DOM.scrollIntoViewIfNeeded", { backendNodeId: node })
+    .send("DOM.scrollIntoViewIfNeeded", of)
     .pipe(Effect.catchIf(commandFailed, () => Effect.void));
-  const needTarget = Boolean(checks.disabled || checks.picksFile || checks.judging);
-  const [{ quads }, view, resolved, described] = yield* Effect.all(
-    [
-      quadsOf(link, node),
-      readViewport,
-      needTarget ? resolveOptional(link, node) : Effect.succeed(undefined),
-      withDescription ? describe(link, node) : Effect.succeed(undefined),
-    ],
-    { concurrency: 4 },
-  );
+  const [{ quads }, view] = yield* Effect.all([quadsOf(link, of), readViewport], {
+    concurrency: 2,
+  });
   const quad = quads.find((each) => each.length === 8);
-  if (!quad) return yield* new TargetHidden();
+  if (!quad) return undefined;
   const xs = [quad[0], quad[2], quad[4], quad[6]] as number[];
   const ys = [quad[1], quad[3], quad[5], quad[7]] as number[];
   const box: Box = {
@@ -190,8 +181,52 @@ export const aim = Effect.fn(function* (
     point.x > view.clientWidth ||
     point.y > view.clientHeight
   )
-    return yield* new TargetHidden();
-  const hit = yield* nodeAt(link, point, view);
+    return undefined;
+  return { ...point, box, view, hit: yield* nodeAt(link, point, view) };
+});
+
+/** Roles of the checkboxes and radios a label may be pressed for. */
+const TICKED = /^(checkbox|radio|switch)$/;
+
+/**
+ * The point an action on `node` aims at, checked right before it goes: the
+ * element (for a click on a checkbox or radio the page draws itself, its
+ * label) brought into view, its box and middle in the viewport, that middle
+ * hitting it or something inside it (not something over it), and any
+ * pre-action checks (`checks`) and landing watch in one turn of the page.
+ */
+export const aim = Effect.fn(function* (
+  link: Link,
+  node: number,
+  checks: ActChecks = {},
+  withDescription = false,
+  readViewport: Effect.Effect<Viewport, LinkFailure> = viewport(link),
+) {
+  const needTarget = Boolean(checks.disabled || checks.picksFile || checks.judging);
+  let [spot, resolved, described] = yield* Effect.all(
+    [
+      spotOf(link, { backendNodeId: node }, readViewport),
+      needTarget ? resolveOptional(link, node) : Effect.succeed(undefined),
+      withDescription ? describe(link, node) : Effect.succeed(undefined),
+    ],
+    { concurrency: 3 },
+  );
+  // Only a click looks for a file picker where it aims.
+  const ticks = checks.picksFile && TICKED.test(described?.role ?? "");
+  if (ticks && resolved && spot?.hit !== node) {
+    const { result } = yield* link.send<{ result: { objectId?: string } }>(
+      "Runtime.callFunctionOn",
+      {
+        objectId: resolved,
+        functionDeclaration: LABEL_TO_PRESS,
+        arguments: [spot ? { objectId: yield* objectOf(link, spot.hit) } : { value: null }],
+        returnByValue: false,
+      },
+    );
+    if (result.objectId) spot = yield* spotOf(link, { objectId: result.objectId }, readViewport);
+  }
+  if (!spot) return yield* new TargetHidden();
+  const { hit } = spot;
   let target = resolved;
   let noted = false;
   if (hit !== node || needTarget) {
@@ -209,10 +244,7 @@ export const aim = Effect.fn(function* (
     noted = yield* checkTarget(link, target, hit, over, checks);
   }
   return {
-    ...point,
-    box,
-    hit,
-    view,
+    ...spot,
     ...(target ? { target } : {}),
     ...(noted ? { noted } : {}),
     ...(described ? { described } : {}),
