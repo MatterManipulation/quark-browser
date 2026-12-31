@@ -31,6 +31,8 @@
 - **open** and **navigate** answer with an app's page once it has drawn what it asked for, up to about a second later, where they answered with next to nothing. Any other page answers as soon as before.
 - An agent reads a table's row and column headers with the rest of the page's words: in its first look, the page's text and what an action changed. Before, it saw the numbers without what they were of.
 - An agent that gives a page a file is told which file went to which field, not that nothing on the page changed.
+- An agent can use a checkbox, radio or file field that a page hides to draw its own: one at opacity 0 is listed, and a click on a checkbox or radio that something else covers lands on its label, never on a link or button in it.
+- An agent can click a button, link or checkbox whose own `::before` or `::after` is drawn over it, as Bootstrap's stretched links and many styled checkboxes are; it was refused as covered.
 - Agent actions settle faster on the backend clock (waiting for action-triggered XHR/Fetch up to 1 s and a quiet page instead of a fixed in-page timer), avoiding background-tab timer throttling and delayed-dialog stalls, while setup retries if a new tab's revision moves mid-attach and busy network/console pages no longer redraw unrelated UI.
 - A page that swaps its views without loading again no longer grows in memory with each step an agent takes there, nor with each click of yours after an agent's: Browser lets go of what a step touched once it is over.
 - Browser's skill tells an agent how to use Browser on another of your computers.

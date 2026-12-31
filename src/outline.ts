@@ -83,8 +83,10 @@ export interface Outline {
 
 /** What the page's DOM says of a node beyond its accessibility (DOMSnapshot). */
 export interface NodeFacts {
-  /** Drawn invisibly (opacity 0, its own or an ancestor's), or wholly before
-   * the page's start where no scrolling reaches: gone, with what it holds. */
+  /** Drawn invisibly (opacity 0, its own or an ancestor's; not a checkbox's,
+   * radio's or file field's own, which a page hides to draw another in its
+   * place), or wholly before the page's start where no scrolling reaches:
+   * gone, with what it holds. */
   hidden?: true;
   /** Takes clicks, by the page's own listeners or as a link (DOMSnapshot's isClickable). */
   clickable?: true;

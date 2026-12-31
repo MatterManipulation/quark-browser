@@ -3,9 +3,10 @@
 // is a function's source, run in the page; none takes anything but values.
 import type { EditAction } from "../model.js";
 
-/** Whether a hit lands on the element or inside it, through shadow roots too. */
+/** Whether a hit lands on the element or inside it, through shadow roots too,
+ * and from a ::before or ::after, which has no parent, to its element. */
 export const CONTAINS = `function (other) {
-  for (let node = other; node; node = node.parentNode || node.host) if (node === this) return true;
+  for (let node = other; node; node = node.parentNode || node.host || node.element) if (node === this) return true;
   return false;
 }`;
 
@@ -194,17 +195,37 @@ export const PICKS_FILE = `function () {
   const field = element.matches("label") ? element.control : element.closest("label") ? element.closest("label").control : element;
   return !!field && field.localName === "input" && field.type === "file";
 }`;
+/** Whether a press on `over` ticks this checkbox or radio by a label of its
+ * own: inside one, and on no link, button or other control there. */
+const BY_LABEL = `function (over) {
+  if (!this.matches || !this.matches("input[type=checkbox], input[type=radio]")) return false;
+  for (let node = over; node; node = node.assignedSlot || node.parentNode || node.host || node.element) {
+    if ([...this.labels].includes(node)) return true;
+    if (node.matches && node.matches("a, button, input, select, textarea, summary, [role=button], [role=link]")) return false;
+  }
+  return false;
+}`;
+/** The label a person presses for a checkbox or radio that isn't at its own
+ * middle: its first one drawn. Null when what is there (`over`) is on a label
+ * of its own already, and for anything else. */
+export const LABEL_TO_PRESS = `function (over) {
+  if (!this.matches("input[type=checkbox], input[type=radio]") || (${BY_LABEL}).call(this, over)) return null;
+  return [...this.labels].find((label) => label.offsetWidth > 1 && label.offsetHeight > 1) || null;
+}`;
 /** Checks an element before input goes to it, in one turn of the page:
- * whether `over` (when distinct) belongs to the same target, whether the
+ * whether `over` (when distinct) belongs to the same target or, for a click
+ * (`checkFile`), to a label that ticks it, whether the
  * element is disabled or opens a file picker, and (when `judging` is given)
  * watches where the input about to follow lands. */
 export const PREPARE_ACT = `function (over, checkDisabled, checkFile, judging, name) {
   const contains = (${CONTAINS});
-  if (over && !contains.call(this, over) && !contains.call(over, this)) return "covered";
+  if (over && !contains.call(this, over) && !contains.call(over, this) && !(checkFile && (${BY_LABEL}).call(this, over))) return "covered";
   if (checkDisabled && (${DISABLED}).call(this)) return "disabled";
   if (checkFile && (${PICKS_FILE}).call(this)) return "file-picker";
   if (judging) {
-    try { (${NOTE_LANDING}).call(this, over || this, judging, name); }
+    // Events name a ::before or ::after by its element.
+    const aimed = over && over.parentNode === undefined ? over.element : over;
+    try { (${NOTE_LANDING}).call(this, aimed || this, judging, name); }
     catch { return "ok-unnoted"; }
   }
   return "ok";

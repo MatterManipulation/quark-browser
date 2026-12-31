@@ -7,6 +7,7 @@ import {
   FILE_FIELD,
   GIVE_FILES,
   HOLDS_MORE,
+  LABEL_TO_PRESS,
   POLL_QUIET,
   PREPARE_ACT,
   SELECT_WORD,
@@ -567,4 +568,71 @@ test("whether a page holds more than so many pieces", () => {
   });
   if (inside) inside.innerHTML = "<i></i>".repeat(5);
   expect([more(23), more(24)]).toEqual([true, false]);
+});
+
+test("a click on a checkbox or radio that isn't at its own middle presses its first label drawn, unless what is there is on its label already", () => {
+  document.body.innerHTML = `
+    <div id="row"><input type="checkbox" id="apart"><label id="unseen" for="apart" hidden>A</label><label id="for" for="apart">Apart</label></div>
+    <label id="around"><input type="radio" id="in"><span id="drawn"></span><a id="terms" href="#">terms</a></label>
+    <input type="checkbox" id="bare"><input type="text" id="text"><label for="text">Text</label>`;
+  // jsdom lays nothing out.
+  for (const label of document.querySelectorAll("label"))
+    for (const side of ["offsetWidth", "offsetHeight"])
+      Object.defineProperty(label, side, { value: label.hidden ? 0 : 40 });
+  const pressed = (id: string, over: string | null) =>
+    new Function(`return (${LABEL_TO_PRESS})`)().call(
+      document.getElementById(id),
+      over && document.getElementById(over),
+    )?.id ?? null;
+  // What holds it is there, or it has no size, so nothing is.
+  expect(pressed("apart", "row")).toBe("for");
+  expect(pressed("in", null)).toBe("around");
+  // What its label draws over it: pressed where it is. A link in the label isn't.
+  expect(pressed("in", "drawn")).toBe(null);
+  expect(pressed("in", "terms")).toBe("around");
+  // No label of its own, or a field that isn't ticked.
+  expect(pressed("bare", "row")).toBe(null);
+  expect(pressed("text", "row")).toBe(null);
+});
+
+test("PREPARE_ACT takes an element's own ::before or ::after as on it, but not one of what holds it, and a slotted label's words as in it", () => {
+  document.body.innerHTML = `
+    <button id="button">Save</button><a id="link" href="#">Card</a>
+    <input type="checkbox" id="tick"><label id="label" for="tick">Keep</label><p id="host"><b id="words">Slotted</b></p>`;
+  const byId = (id: string) => document.getElementById(id) as HTMLElement;
+  const prepare = new Function(`return (${PREPARE_ACT})`)();
+  // Chromium's CSSPseudoElement: no node, so no parentNode; its element is `element`.
+  const after = (id: string) => ({ type: "::after", element: byId(id) });
+  expect(prepare.call(byId("button"), after("button"), true, true, "press")).toBe("ok");
+  expect(prepare.call(byId("link"), after("link"), true, false, "move")).toBe("ok");
+  expect(prepare.call(byId("button"), after("link"), true, true, "press")).toBe("covered");
+  // A card's loading cover, or the page's own behind a dialog.
+  document.body.append(byId("button"));
+  const holding = { type: "::after", element: document.body };
+  expect(prepare.call(byId("button"), holding, true, true, "press")).toBe("covered");
+  expect(prepare.call(byId("tick"), holding, true, true, "press")).toBe("covered");
+  expect(prepare.call(byId("tick"), after("label"), true, true, "press")).toBe("ok");
+  const shadow = byId("host").attachShadow({ mode: "open" });
+  shadow.innerHTML = `<label><input type="checkbox"><slot></slot></label>`;
+  const slotted = shadow.querySelector("input");
+  expect(prepare.call(slotted, byId("words"), true, true, "press")).toBe("ok");
+});
+
+test("PREPARE_ACT takes a click on a checkbox's own label as on it, but not on a link, a button or another field there, nor for another action", () => {
+  document.body.innerHTML = `
+    <label id="around"><input type="checkbox" id="tick"><span id="drawn"></span>I accept <a href="#"><b id="terms">the terms</b></a>
+      <button id="more">More</button><input id="other"></label>
+    <label id="off"><input type="radio" id="disabled" disabled><i id="dot"></i></label>
+    <label id="elsewhere">Another</label>
+    <label id="named">Name <i id="star">*</i><input id="name"></label>`;
+  const byId = (id: string) => document.getElementById(id);
+  const verdict = (id: string, over: string, click = true) =>
+    new Function(`return (${PREPARE_ACT})`)().call(byId(id), byId(over), true, click, null);
+  expect(verdict("tick", "drawn")).toBe("ok");
+  expect(verdict("tick", "around")).toBe("ok");
+  for (const over of ["terms", "more", "other", "elsewhere"])
+    expect(verdict("tick", over)).toBe("covered");
+  expect(verdict("tick", "drawn", false)).toBe("covered");
+  expect(verdict("disabled", "dot")).toBe("disabled");
+  expect(verdict("name", "star")).toBe("covered");
 });
