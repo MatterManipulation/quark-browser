@@ -259,17 +259,20 @@ export interface QuietSample {
   readonly done: boolean;
   readonly idle: number;
   readonly active: boolean;
+  /** The page still changes by itself, which is not waited for. */
+  readonly steady: boolean;
 }
 
-/** Starts watching DOM mutations and scroll in Browser's isolated world. */
-export const watchQuiet = (link: Link) =>
+/** Starts watching DOM mutations and scroll in Browser's isolated world, for
+ * an action begun `ago` ms ago. */
+export const watchQuiet = (link: Link, ago: number) =>
   isolated(link).pipe(
-    Effect.flatMap((contextId) => evaluate(link, `(${WATCH_QUIET})()`, { contextId })),
+    Effect.flatMap((contextId) => evaluate(link, `(${WATCH_QUIET})(${ago})`, { contextId })),
     Effect.asVoid,
   );
 
-/** Polls the quiet watcher installed by `watchQuiet`; disconnects it once
- * `idle >= (active ? activeNeedMs : needMs)` (or unconditionally when `needMs < 0`). */
+/** Polls the quiet watcher started by `watchQuiet`: done once
+ * `idle >= (active ? activeNeedMs : needMs)`. */
 export const pollQuiet = (link: Link, needMs: number, activeNeedMs = needMs) =>
   isolated(link).pipe(
     Effect.flatMap((contextId) =>
@@ -278,8 +281,13 @@ export const pollQuiet = (link: Link, needMs: number, activeNeedMs = needMs) =>
     Effect.map(
       (sample): QuietSample =>
         sample && typeof sample.done === "boolean" && typeof sample.idle === "number"
-          ? { done: sample.done, idle: sample.idle, active: sample.active === true }
-          : { done: needMs >= 0, idle: Math.max(0, needMs), active: false },
+          ? {
+              done: sample.done,
+              idle: sample.idle,
+              active: sample.active === true,
+              steady: sample.steady === true,
+            }
+          : { done: true, idle: needMs, active: false, steady: false },
     ),
   );
 

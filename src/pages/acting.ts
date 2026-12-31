@@ -199,11 +199,12 @@ const waitQuiet = (
   netCursor: number,
   initialMs: number,
   started: (r: PageRecord) => boolean,
+  begunAt: number,
 ) =>
   Effect.gen(function* () {
     if (!record.core) return { kind: "failed" as const };
     const link = ownLink(inner, surface, record.core.revision);
-    const watched = yield* watchQuiet(link).pipe(
+    const watched = yield* watchQuiet(link, (yield* Clock.currentTimeMillis) - begunAt).pipe(
       Effect.as(true),
       Effect.catch(() => Effect.succeed(false)),
     );
@@ -263,15 +264,14 @@ const waitQuiet = (
         Effect.catch(() => Effect.succeed(undefined)),
       );
       if (!sample) return { kind: "failed" as const };
-      if (sample.done) return { kind: "quiet" as const, done: true };
+      // Where the page goes on changing by itself, more may come of the action too.
+      if (sample.done) return { kind: "quiet" as const, done: !sample.steady };
       if (t >= deadline) break;
       if (sample.active) needMs = SETTLE.quietMs;
       sleepMs = Math.max(25, Math.ceil(needMs - sample.idle));
     }
 
-    const cur = yield* now(surface);
-    if (!cur.dialog && cur.core?.document === record.core.document)
-      yield* pollQuiet(link, -1).pipe(Effect.ignore);
+    // The watcher stays: what still changes then is known as the page's own by the next action.
     return { kind: "quiet" as const, done: false };
   });
 
@@ -287,6 +287,7 @@ const settle = (
   priorRequests: ReadonlySet<string>,
   netCursor: number,
   initialMs: number,
+  begunAt: number,
 ) =>
   Effect.gen(function* () {
     const started = (record: PageRecord) =>
@@ -302,6 +303,7 @@ const settle = (
         netCursor,
         initialMs,
         started,
+        begunAt,
       );
       if (first.kind === "quiet") return first.done;
       if (first.kind === "failed") {
@@ -324,6 +326,7 @@ const settle = (
       postLoadCursor,
       SETTLE.quietMs,
       (record) => record.blocked !== undefined,
+      begunAt,
     );
     return after.kind === "quiet" && after.done;
   });
@@ -424,6 +427,7 @@ const witnessed = <E, R>(
       const { blocked: _blocked, ...rest } = record;
       return Option.some(rest);
     });
+    const begunAt = yield* Clock.currentTimeMillis;
     yield* go;
     const settled = yield* settle(
       inner,
@@ -432,6 +436,7 @@ const witnessed = <E, R>(
       priorRequests,
       netCursor,
       initialMs,
+      begunAt,
     );
     const after = yield* did(
       inner,

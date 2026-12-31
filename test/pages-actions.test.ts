@@ -630,3 +630,23 @@ it.effect(
       expect(yield* Fiber.join(acting$)).toMatchObject({ settled: true });
     }),
 );
+
+it.effect(
+  "the page is told how long ago the action began, so what it started isn't taken for the page's own",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.opened(own);
+      r.core.knobs.after = ({ method, params }) =>
+        method === "Input.dispatchMouseEvent" && params.type === "mouseReleased"
+          ? Effect.sleep("2 seconds")
+          : Effect.void;
+      yield* through(acting(r, handle, click()));
+      const watch = r.core.sent.find((each) =>
+        String(each.params.expression).includes("MutationObserver"),
+      );
+      expect(
+        Number(/\((\d+)\)$/.exec(String(watch?.params.expression))?.[1]),
+      ).toBeGreaterThanOrEqual(2_000);
+    }),
+);
