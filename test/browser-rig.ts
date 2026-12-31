@@ -53,6 +53,8 @@ export const browserRigWith = (files: Files) =>
       capturing: Effect.void as Effect.Effect<void, WebFailed>,
       /** Runs before each change Browser makes to a stored file, by its name: it may hold it or fail it. */
       storing: (_file: string): Effect.Effect<void, StateWriteFailed> => Effect.void,
+      /** Runs on the draft of what windows draw before Browser changes it: it may freeze what must stay. */
+      publishing: (_draft: BrowserView): void => {},
     };
     const layer = Layer.succeedContext(
       given.pipe(
@@ -87,9 +89,14 @@ export const browserRigWith = (files: Files) =>
               state.memory(ref, initial).pipe(
                 Effect.map((kept) => ({
                   ...kept,
-                  set: (value: never) =>
+                  change: (change: (draft: object) => void) =>
                     Ref.update(published, (count) => count + 1).pipe(
-                      Effect.andThen(kept.set(value)),
+                      Effect.andThen(
+                        kept.change((draft) => {
+                          knobs.publishing(draft as BrowserView);
+                          change(draft);
+                        }),
+                      ),
                     ),
                 })),
               )) as never,

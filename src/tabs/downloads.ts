@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { siteName, siteOf } from "../addresses.js";
 import { DownloadGone, logged, SavePathRefused } from "../failures.js";
 import { flagOf, pageFileName } from "../files.js";
@@ -194,6 +195,13 @@ const finished = Effect.fn(function* (
   yield* keep(inner, record("done", yield* placed(from, folder, download.name)));
 });
 
+/** How far a download has come, for the windows: never written to its file. */
+const came = (inner: Inner, { id, received, total }: WebDownload) =>
+  SubscriptionRef.update(inner.core.state, (state) => ({
+    ...state,
+    progress: new Map(state.progress).set(id, { received, ...(total ? { total } : {}) }),
+  }));
+
 /** One download, from its first word to its end. */
 const follow = (inner: Inner, first: WebDownload, next: Effect.Effect<WebDownload>) =>
   Effect.gen(function* () {
@@ -223,7 +231,10 @@ const follow = (inner: Inner, first: WebDownload, next: Effect.Effect<WebDownloa
     yield* keep(inner, record(first)("going"));
     while (true) {
       const latest = yield* next;
-      if (latest.state === "progressing") continue;
+      if (latest.state === "progressing") {
+        yield* came(inner, latest);
+        continue;
+      }
       if (latest.state === "completed" && latest.staged)
         return yield* finished(inner, decision, latest, latest.staged, record(latest)).pipe(
           Effect.catch((failure) =>
@@ -240,12 +251,21 @@ const follow = (inner: Inner, first: WebDownload, next: Effect.Effect<WebDownloa
     }
   });
 
+const without = <A>(all: ReadonlyMap<string, A>, id: string): ReadonlyMap<string, A> => {
+  const left = new Map(all);
+  left.delete(id);
+  return left;
+};
+
+/** Its end is in the list by now, with all it received. */
 const forget = (inner: Inner, id: string) =>
-  Ref.update(inner.words, (all) => {
-    const left = new Map(all);
-    left.delete(id);
-    return left;
-  });
+  Ref.update(inner.words, (all) => without(all, id)).pipe(
+    Effect.andThen(
+      SubscriptionRef.update(inner.core.state, (state) =>
+        state.progress.has(id) ? { ...state, progress: without(state.progress, id) } : state,
+      ),
+    ),
+  );
 
 /** A download's word from Browser's pages: its first starts it, each
  * later one is its latest. An ending is final. */
