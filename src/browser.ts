@@ -167,6 +167,7 @@ const coreOf = (files: Effect.Success<typeof storedFiles>) =>
         activity: new Map(),
         windows: [],
         recordings: cutOff(savedTabs, ended),
+        progress: new Map(),
       }),
       scope: yield* Effect.scope,
       lapses: yield* FiberMap.make<string>(),
