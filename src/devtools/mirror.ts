@@ -309,13 +309,17 @@ function dialogOpening(mirror: Mirror, p: Params): Mirror {
 
 /** `mirror` once the page sent a request, kept until it ends. */
 function requestSent(mirror: Mirror, p: Params, at: number): Mirror {
-  const request = p.request as { method?: string; url?: string; urlFragment?: string } | undefined;
+  const request = p.request as
+    | { method?: string; url?: string; urlFragment?: string; headers?: Record<string, string> }
+    | undefined;
   if (typeof p.requestId !== "string" || !request?.url) return mirror;
   // Browser's own load of an icon, or the report that the page's policy
-  // refused it: what a report says isn't told, only that it is one.
+  // refused it, which none of the page's own scripts or tags made.
   const { icon } = mirror;
-  const reported = icon && !icon.loaded && p.type === "CSPViolationReport";
-  if (icon && (request.urlFragment === `#${icon.mark}` || reported)) return mirror;
+  const reports =
+    request.headers?.["Content-Type"] === "application/csp-report" &&
+    (p.initiator as { type?: unknown } | undefined)?.type === "other";
+  if (icon && (request.urlFragment === `#${icon.mark}` || (reports && !icon.loaded))) return mirror;
   const requests = new Map(mirror.requests);
   requests.set(p.requestId, {
     method: String(request.method ?? "GET"),

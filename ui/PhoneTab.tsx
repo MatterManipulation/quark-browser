@@ -266,7 +266,8 @@ function Picture({
   const [of, setOf] = useState<{ now: string; visit: number }>();
   const picture = useRead(browserService.picture, drawn && of ? { id: tab.id } : undefined);
   const { again } = picture;
-  const now = `${tab.visit} ${tab.log.at(-1)?.at}`;
+  // An app's page moves on without a visit, and names what it shows a moment after.
+  const now = [tab.visit, tab.url, tab.title, tab.log.at(-1)?.at].join("\n");
   const asked = useRef(0);
   // Asked again, one on its way would begin anew: it comes first.
   const coming = picture.kind === "loading";

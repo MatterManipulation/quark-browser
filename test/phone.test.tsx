@@ -357,6 +357,29 @@ test("a tab's picture on a phone keeps that pace from page to page too: the firs
   expect(taken()).toBe(4);
 });
 
+test("a page that goes on to another address without loading is pictured anew on a phone, and once it names what it shows", async () => {
+  vi.useFakeTimers();
+  const studio = computer("studio", []);
+  const taken = () => studio.run.callsOf(browserService.picture).length;
+  studio.run.on(browserService.picture, () => ({ png: `${taken()}` }));
+  studio.run.set(browserService.watch, true, { id: "babcdef01" });
+  const at = async (url: string, title: string) => {
+    const tab = tabOf({ handle: "h1", url, title });
+    await draw([studio], page({ ...studio, view: { ...studio.view, windows: 1, tabs: [tab] } }));
+  };
+  const wait = (ms: number) => act(async () => vi.advanceTimersByTime(ms));
+  await at("https://mail.test/inbox", "Inbox");
+  await wait(3_000);
+  expect(taken()).toBe(1);
+  await at("https://mail.test/7", "Inbox");
+  expect(taken()).toBe(2);
+  await at("https://mail.test/7", "Lunch on Friday");
+  await wait(3_000);
+  expect(taken()).toBe(3);
+  await wait(60_000);
+  expect(taken()).toBe(3);
+});
+
 test("a tab's page on a phone never says a page is open that waits for Browser to open there", async () => {
   const studio = computer("studio", [tabOf({ handle: "h1", state: { state: "loading" } })]);
   await draw([studio], <BrowsePlace params={{ tab: "babcdef01" }} client={testClient()} />);

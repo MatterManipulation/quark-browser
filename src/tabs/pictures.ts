@@ -3,13 +3,23 @@
 import { writeFile } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 import * as Effect from "effect/Effect";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { SaveFailed, SavePathRefused } from "../failures.js";
 import type { Core } from "./core.js";
 import { handleFor } from "./life.js";
 
-/** Reads the same still page for a held preview and the person's saved picture. */
+/** How long a phone's picture waits for the page to draw: two of its frames,
+ * and a page behind another draws about one a second. */
+const DRAWN_MS = 2_500;
+
+/** Reads the same still page for a held preview and the person's saved picture.
+ * A phone that shows the tab asks right after each step in it, which the page
+ * may not have drawn yet. */
 export const picture = Effect.fn(function* (core: Core, id: string) {
-  const { png } = yield* core.pages.picture(yield* handleFor(core, id));
+  const handle = yield* handleFor(core, id);
+  if ((yield* SubscriptionRef.get(core.state)).watched.includes(id))
+    yield* core.pages.framed(handle).pipe(Effect.timeoutOption(DRAWN_MS), Effect.ignore);
+  const { png } = yield* core.pages.picture(handle);
   return { png };
 });
 
