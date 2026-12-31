@@ -8,7 +8,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { exactSite } from "../addresses.js";
 import { commandFailed } from "../devtools/link.js";
 import { since } from "../devtools/mirror.js";
-import { otherFramesFrom, outline } from "../devtools/reads.js";
+import { metrics, otherFramesFrom, outline } from "../devtools/reads.js";
 import { waitText } from "../devtools/steps.js";
 import { inSurface } from "../drawn.js";
 import { PageChanged, TimedOut } from "../failures.js";
@@ -73,24 +73,23 @@ const picture = (inner: Inner, at: At, area?: WebRect) =>
     Effect.map((shot) => picturedOf(shot, area?.width ?? shot.width)),
   );
 
-/** The page's outline as `options` asks; while the page's own dialog waits,
- * the dialog is what there is: the page itself, its size even, answers nothing
- * until then. */
-const read = (at: At, options: WebSnapshotOptions, waiting: boolean) =>
+const NONE = { lines: [], leftOut: { lines: 0, offscreen: 0 }, frames: undefined };
+/** The page's outline as `options` asks, or none of it: while the page's own
+ * dialog `waiting`, the dialog is what there is, as the page itself, its size
+ * even, answers nothing until then; and a read `goneOn` in has its lines, but
+ * Matter still says whether the page is the one Browser means. */
+const read = (at: At, options: WebSnapshotOptions, waiting: boolean, goneOn: boolean) =>
   waiting
-    ? Effect.succeed({
-        lines: [],
-        leftOut: { lines: 0, offscreen: 0 },
-        frames: undefined,
-        viewport: { width: 0, height: 0, scrollX: 0, scrollY: 0 },
-      })
-    : outline(at.link, {
-        maxChars: PAGE_LIMITS.outlineChars,
-        ...(options.scope !== undefined ? { scope: options.scope } : {}),
-        ...(options.interactive ? { interactive: true } : {}),
-        ...(options.viewport ? { viewport: true } : {}),
-        ...(options.boxes ? { boxes: true } : {}),
-      });
+    ? Effect.succeed({ ...NONE, viewport: { width: 0, height: 0, scrollX: 0, scrollY: 0 } })
+    : goneOn
+      ? metrics(at.link).pipe(Effect.map((viewport) => ({ ...NONE, viewport })))
+      : outline(at.link, {
+          maxChars: PAGE_LIMITS.outlineChars,
+          ...(options.scope !== undefined ? { scope: options.scope } : {}),
+          ...(options.interactive ? { interactive: true } : {}),
+          ...(options.viewport ? { viewport: true } : {}),
+          ...(options.boxes ? { boxes: true } : {}),
+        });
 
 /** A read of a page, for an agent. */
 export const snapshot = (
@@ -101,10 +100,14 @@ export const snapshot = (
 ) =>
   agentReads(inner, handle, actor, (at) =>
     Effect.gen(function* () {
-      const { dialog } = yield* now(at.surface);
+      const { dialog, core: shown, facts: shownFacts } = yield* now(at.surface);
+      const goOn =
+        options.goOn?.document === shown?.document && options.goOn?.url === shownFacts.url
+          ? options.goOn
+          : undefined;
       const [page, shot] = yield* Effect.all(
         [
-          read(at, options, dialog !== undefined),
+          read(at, options, !!dialog, !!goOn),
           options.screenshot ? captureRaw(inner, at) : Effect.succeed(undefined),
         ],
         { concurrency: 2 },
@@ -115,14 +118,17 @@ export const snapshot = (
         now(at.surface),
         Ref.get(at.surface.mirror),
       ]);
+      // Where the page is now never heads the lines of the document or address before.
+      if (goOn && (core?.document !== goOn.document || facts.url !== goOn.url))
+        return yield* new PageChanged();
       return {
         url: facts.url,
         title: facts.title,
         document: core?.document ?? "",
-        lines: page.lines,
-        leftOut: page.leftOut,
+        lines: goOn?.lines ?? page.lines,
+        leftOut: goOn?.leftOut ?? page.leftOut,
         viewport: page.viewport,
-        frames,
+        frames: goOn?.frames ?? frames,
         ...(dialog ? { dialog } : {}),
         ...(options.consoleSince !== undefined
           ? { console: [...since(mirror.console, options.consoleSince)] }

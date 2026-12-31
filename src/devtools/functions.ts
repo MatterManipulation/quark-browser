@@ -18,18 +18,15 @@ const LANDING = `Symbol.for("browser.landed")`;
  * element or the one the hit test named at its point (`aimed`, unless that
  * is the page's body or root, which hold everything), or `aimed` is inside a
  * closed shadow tree whose host the page names in its stead (a date field's
- * day box). One answer per press is kept; its listener stays for the
- * document's next steps.
+ * day box). One answer per press is kept, in the window of the world it runs
+ * in (the element's may be a frame's), until its operation, `name`, ends
+ * (`STOP_LANDING`): the person's own presses aren't heard after it, and
+ * nothing here holds the page's elements.
  */
-export const NOTE_LANDING = `function (aimed, judging) {
+export const NOTE_LANDING = `function (aimed, judging, name) {
   const view = this.ownerDocument.defaultView;
   const key = ${LANDING};
-  if (!(key in view))
-    for (const kind of ["mousemove", "mousedown"])
-      view.addEventListener(kind, (event) => {
-        const watch = view[key];
-        if (watch && event.isTrusted) watch.heard(event);
-      }, true);
+  if (window[key]) window[key].stop();
   const target = this;
   const page = this.ownerDocument;
   const whole = (node) => node === page.body || node === page.documentElement;
@@ -41,10 +38,17 @@ export const NOTE_LANDING = `function (aimed, judging) {
   };
   const kind = judging === "move" ? "mousemove" : "mousedown";
   const answers = [];
-  view[key] = {
+  const heard = (event) => {
+    if (event.isTrusted && !(judging === "move" && answers.length)) answers.push(decide(event.composedPath()));
+  };
+  view.addEventListener(kind, heard, true);
+  window[key] = {
     answers,
-    heard: (event) => {
-      if (event.type === kind && !(judging === "move" && answers.length)) answers.push(decide(event.composedPath()));
+    name,
+    stop: () => {
+      // First: a frame gone on to another site takes no more calls.
+      delete window[key];
+      view.removeEventListener(kind, heard, true);
     },
   };
 }`;
@@ -53,14 +57,19 @@ export const NOTE_LANDING = `function (aimed, judging) {
  * null when each reached it, or none was heard (a page that stopped the
  * event before Browser's listener). */
 export const LANDED = `function () {
-  const watch = this.ownerDocument.defaultView[${LANDING}];
+  const watch = window[${LANDING}];
   const answers = watch ? watch.answers : [];
   const missed = answers.findIndex((answer) => answer !== true);
   return missed < 0 ? null : { press: missed + 1, of: answers.length, body: answers[missed].body };
 }`;
 /** The element the watched `press` (counting from 1) reached. */
 export const LANDED_ON = `function (press) {
-  return this.ownerDocument.defaultView[${LANDING}].answers[press - 1].hit;
+  return window[${LANDING}].answers[press - 1].hit;
+}`;
+/** Ends the watch of the operation `name`, and no other's. */
+export const STOP_LANDING = `function (name) {
+  const watch = window[${LANDING}];
+  if (watch && watch.name === name) watch.stop();
 }`;
 /** Text into the element, as typing would put it, and only there: in one
  * turn of the page's own, it takes the keyboard, is checked to hold it (a
@@ -189,13 +198,13 @@ export const PICKS_FILE = `function () {
  * whether `over` (when distinct) belongs to the same target, whether the
  * element is disabled or opens a file picker, and (when `judging` is given)
  * watches where the input about to follow lands. */
-export const PREPARE_ACT = `function (over, checkDisabled, checkFile, judging) {
+export const PREPARE_ACT = `function (over, checkDisabled, checkFile, judging, name) {
   const contains = (${CONTAINS});
   if (over && !contains.call(this, over) && !contains.call(over, this)) return "covered";
   if (checkDisabled && (${DISABLED}).call(this)) return "disabled";
   if (checkFile && (${PICKS_FILE}).call(this)) return "file-picker";
   if (judging) {
-    try { (${NOTE_LANDING}).call(this, over || this, judging); }
+    try { (${NOTE_LANDING}).call(this, over || this, judging, name); }
     catch { return "ok-unnoted"; }
   }
   return "ok";
@@ -301,49 +310,117 @@ export const WAIT_FOR = `function (text, gone, ms) {
     const timer = setTimeout(() => { observer.disconnect(); resolve(false); }, ms);
   });
 }`;
-/** Installs a quiet watcher in Browser's isolated world: tracks the latest
+/** Starts a quiet watcher in Browser's isolated world: tracks the latest
  * DOM mutation or scroll timestamp with no in-page setTimeout, so background
- * tabs are never throttled to 1,000 ms and no CDP evaluate sits open across waits. */
-export const WATCH_QUIET = `function () {
+ * tabs are never throttled to 1,000 ms and no CDP evaluate sits open across waits.
+ * Text or an attribute that was changing without a break for a second before
+ * the action, begun `ago` ms ago (a clock, a ticker, an animation), is the
+ * page's own, and never waited for. An element that comes or goes always is. */
+export const WATCH_QUIET = `function (ago) {
   const key = Symbol.for("browser.quiet");
-  const prev = window[key];
-  if (prev) prev.stop();
-  let last = performance.now();
-  let active = false;
+  if (window[key]) return window[key].start(ago);
+  // Since when each part of a node (its text, one attribute)
+  // changes without a break, and when it last did. A second without one is
+  // a break: reading a huge page holds its scripts for most of that.
+  const beats = new WeakMap();
+  let began, asked, last, active;
+  // When something of the page's own last changed.
+  let steadyAt = -Infinity;
+  // What changed since the page last came to rest and isn't its own: once
+  // quiet it is at rest too, and starts over.
+  const waited = new Set();
   const busy = () => {
     last = performance.now();
     active = true;
   };
-  const observer = new MutationObserver(busy);
-  observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
-  // A page on screen scrolls by a key smoothly, a frame at a time: it is
-  // quiet once it stops, not while the scroll is still on its way.
-  addEventListener("scroll", busy, true);
-  const entry = {
-    read(needMs, activeNeedMs) {
-      const idle = performance.now() - last;
-      const target = active ? activeNeedMs : needMs;
-      if (needMs < 0 || idle >= target) {
-        entry.stop();
-        return { done: needMs >= 0, idle, active };
+  const isElement = (node) => node.nodeType === 1;
+  const observer = new MutationObserver((records) => {
+    const now = performance.now();
+    // No action came for 20 s: the page is let be.
+    if (now - asked > 20000) return entry.stop();
+    let own = true;
+    for (const record of records) {
+      const { target, type, attributeName } = record;
+      if (type === "childList" && [...record.addedNodes, ...record.removedNodes].some(isElement)) {
+        own = false;
+        continue;
       }
-      return { done: false, idle, active };
+      if (!beats.has(target)) beats.set(target, new Map());
+      const parts = beats.get(target);
+      const part = attributeName ?? type;
+      let beat = parts.get(part);
+      if (!beat || now - beat.at >= 1000) parts.set(part, (beat = { from: now }));
+      beat.at = now;
+      if (beat.from <= began - 1000) {
+        steadyAt = now;
+        continue;
+      }
+      waited.add(beat);
+      own = false;
+    }
+    if (!own) busy();
+  });
+  const entry = {
+    start(ago) {
+      last = asked = performance.now();
+      began = last - ago;
+      active = false;
+      // What the action changed already, as its input landed, stays waited for.
+      for (const beat of waited) {
+        if (beat.from > began - 1000) continue;
+        steadyAt = Math.max(steadyAt, beat.at);
+        waited.delete(beat);
+      }
+    },
+    read(needMs, activeNeedMs) {
+      const now = performance.now();
+      const idle = now - last;
+      const done = idle >= (active ? activeNeedMs : needMs);
+      if (done) {
+        for (const beat of waited) beat.at = -Infinity;
+        waited.clear();
+      }
+      // It stays only on a page that changes by itself, to know that from what the next action does.
+      if (done && now - steadyAt > 1000) entry.stop();
+      return { done, idle, active, steady: steadyAt > began - activeNeedMs };
     },
     stop() {
       observer.disconnect();
       removeEventListener("scroll", busy, true);
-      if (window[key] === entry) delete window[key];
+      delete window[key];
     },
   };
+  entry.start(ago);
+  observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  // A page on screen scrolls by a key smoothly, a frame at a time: it is
+  // quiet once it stops, not while the scroll is still on its way.
+  addEventListener("scroll", busy, true);
   window[key] = entry;
 }`;
 
-/** Reads the quiet watcher installed by WATCH_QUIET; disconnects it once
- * `idle >= (active ? activeNeedMs : needMs)`, or unconditionally when `needMs < 0`. */
+/** Reads the quiet watcher started by WATCH_QUIET: done once
+ * `idle >= (active ? activeNeedMs : needMs)`, and `steady` while the page's
+ * own changes, not waited for, go on. */
 export const POLL_QUIET = `function (needMs, activeNeedMs) {
   const entry = window[Symbol.for("browser.quiet")];
-  const target = activeNeedMs ?? needMs;
-  return entry ? entry.read(needMs, target) : { done: needMs >= 0, idle: Math.max(0, needMs), active: false };
+  return entry ? entry.read(needMs, activeNeedMs ?? needMs) : { done: true, idle: needMs, active: false, steady: false };
+}`;
+
+/** Whether nothing came into the page, went or changed its words since this
+ * last ran there: false the first time. What it watches with ends at the
+ * first change, so a page asked no more is left with nothing. */
+export const CONTENT_QUIET = `function () {
+  const key = Symbol.for("browser.content");
+  const quiet = window[key] !== undefined && !window[key].changed;
+  if (window[key]) window[key].observer.disconnect();
+  const watch = { changed: false };
+  watch.observer = new MutationObserver(() => {
+    watch.changed = true;
+    watch.observer.disconnect();
+  });
+  watch.observer.observe(document, { subtree: true, childList: true, characterData: true });
+  window[key] = watch;
+  return quiet;
 }`;
 
 /** What a development build says draws the point (x, y) of the page's view:

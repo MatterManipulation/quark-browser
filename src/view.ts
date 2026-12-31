@@ -82,7 +82,7 @@ const tabSchema = Schema.Struct({
   profile: Schema.String,
   url: Schema.String,
   title: Schema.String,
-  /** A favicon as a data URL, when Matter fetched one. */
+  /** The address of its page's icon, once read: http or https. */
   icon: Schema.optionalKey(Schema.String),
   owner: ownerSchema,
   driver: driverSchema,

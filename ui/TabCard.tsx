@@ -2,10 +2,9 @@
 // computer's Matter, a phone): the page shows only in Matter on that
 // computer, so its place says so, quietly, as an empty place does, with the
 // one thing that works from here: the address in this device's own browser.
-// Who works there the agent's bar over it says, from Browser's own word that
-// it acts, with Take over and Resume. The head, the tab's row and the address bar already
-// say its title and address; Back, Forward, Reload and the address bar act on
-// the page there.
+// Who works there is said beside the address, with Take over and Resume. The
+// head, the tab's row and the address bar already say its title and address;
+// Back, Forward, Reload and the address bar act on the page there.
 import { problemOf } from "@matter/sdk";
 import { type QuarkClient, useComputer } from "@matter/sdk/window";
 import { Button, ProblemNotice } from "@matter/ui";
