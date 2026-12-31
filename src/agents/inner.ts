@@ -8,15 +8,17 @@ import type { Browser } from "../browser.js";
 import { NoCaller, RefUnknown } from "../failures.js";
 import { agentName } from "../model.js";
 import type { AgentActor } from "../pages/model.js";
+import { coming } from "../pages/surface.js";
 import { stoppedAt } from "../policy.js";
 import { naming, nodeNamed, type PageRefs } from "../reading.js";
 import { pageOf } from "../tabs/state.js";
 import { afterRead, pageKey, type Reading, type Reads, withReading } from "./reads.js";
 
-/** How long a call waits for a page to finish loading before reading it as
- * it is: many pages never do. Never a failure: the call's own deadline and
- * cancellation bound every other wait. */
-export const LOAD_WAIT_MS = 15_000;
+/** The most a call waits for a page to load, or to be `usable`, before reading
+ * it as it is: a little past the longest that takes, so its title is read.
+ * Never a failure: the call's own deadline and cancellation bound every other
+ * wait. */
+export const LOAD_WAIT_MS = 16_000;
 
 export interface Inner {
   readonly browser: typeof Browser.Service;
@@ -61,11 +63,14 @@ export const stoppedIn = Effect.fn(function* (inner: Inner, tab: string) {
   if (blocked) return yield* stoppedAt(blocked, tab);
 });
 
-/** Until the page is done loading, LOAD_WAIT_MS at most: one that keeps
- * loading is read as it is. */
+/** Until the page is done loading or usable, or its dialog holds it,
+ * LOAD_WAIT_MS at most. */
 export const loaded = (inner: Inner, tab: string) =>
   inner.browser
-    .until(tab, (each) => each.page.state !== "waking" && !(pageOf(each)?.loading ?? false))
+    .until(tab, (each) => {
+      const page = pageOf(each);
+      return each.page.state !== "waking" && !(page && coming(page) && !page.dialog);
+    })
     .pipe(Effect.timeoutOption(LOAD_WAIT_MS), Effect.asVoid);
 
 /** The tab's reading of the document it shows now, for its refs: none

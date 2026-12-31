@@ -169,6 +169,8 @@ export interface PageState {
   title: string;
   favicon?: string;
   loading: boolean;
+  /** It still loads, but agents read and act on it as it is. */
+  usable?: true;
   canGoBack: boolean;
   canGoForward: boolean;
   zoom: number;
