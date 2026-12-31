@@ -29,13 +29,16 @@ const GUARDS = [CHROME_GLOBALS, PASSKEY_GUARD, FULLSCREEN, PROMPT_RETURNS_NULL]
 /** Chrome user agent and client hints cached once per run (constant for Chromium's process). */
 export type ChromeIdentity = NonNullable<ReturnType<typeof chromeIdentity>>;
 
+/** Chromium keeps what a page downloads for DevTools to read, about 100 MB a
+ * page and past the page's leaving, and tells what it posts, twice over, in
+ * the event of each request. Browser reads only what was asked and answered.
+ * (0 would mean no limit for what is posted.) */
+const UNKEPT = { maxTotalBufferSize: 0, maxResourceBufferSize: 0, maxPostDataSize: 1 };
+
 /**
  * The page's DevTools domains, enabled once for each guest, and every change
  * Browser makes to what a page's own scripts see; nothing else of theirs is
  * Browser's. Each script runs in every document before the page's own.
- * - Focus emulation: `document.hasFocus()` is true whatever window has
- *   focus, so an agent's typing reaches the page while the person's focus
- *   stays theirs.
  * - User agent and client hints (IDENTITY, `chromeIdentity`): Chrome's
  *   brand, not the app's, as sites expect of the person's browser.
  * - CHROME_GLOBALS: `window.chrome`'s app, csi and loadTimes, which
@@ -62,9 +65,17 @@ export const enable = Effect.fn(function* (
   yield* Effect.all(
     [
       link.send("Page.enable"),
-      link.send("Runtime.enable"),
-      link.send("Network.enable"),
-      link.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
+      // Where a log was made is all Browser reads of its stack (`consoleCalled`);
+      // the page's own errors keep theirs. Refused until the domain is on.
+      link.send("Runtime.enable").pipe(
+        Effect.andThen(
+          link
+            .send("Runtime.setMaxCallStackSizeToCapture", { size: 1 })
+            // An experimental command: a Chromium without it only sends more.
+            .pipe(Effect.catchIf(commandFailed, () => Effect.void)),
+        ),
+      ),
+      link.send("Network.enable", UNKEPT),
       needsWhite
         ? link
             .send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
@@ -99,6 +110,18 @@ export const enable = Effect.fn(function* (
   if (identity) yield* link.send("Emulation.setUserAgentOverride", identity);
   return identity;
 });
+
+/** Has the page think it is seen and has focus, whatever Matter's windows
+ * show, so an agent's typing reaches it, and it draws, while the person's
+ * focus stays theirs. Any other page rests while nobody sees it, as in Chrome. */
+export const attend = (link: Link) =>
+  link.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+
+/** Has the page let go of every object its console events named: Browser
+ * keeps their words alone. Chromium's own last 1,000 messages stay, and what
+ * the person's DevTools holds. */
+export const letGo = (link: Link) =>
+  link.send("Runtime.releaseObjectGroup", { objectGroup: "console" });
 
 /** One frame's tree and the iframe element that holds it, when its document
  * is in this page's process; nothing for a frame Chromium won't read here. */
@@ -267,6 +290,11 @@ export const metrics = (link: Link) =>
 
 const ICON = `(() => { const link = document.querySelector('link[rel~="icon"]'); return link ? link.href : null; })()`;
 
+/** Whether no page the tab went to is before the one at `at` in its history:
+ * each starts on a blank one of Matter's own, which nobody went to. */
+export const isFirst = (at: number, entries: readonly { url: string }[]) =>
+  at === 0 || (at === 1 && entries[0]?.url === "about:blank");
+
 /** What the page says of itself now: where it is in its history, its title
  * there, and its icon's address when it names one on the web. */
 export const whereabouts = Effect.fn(function* (link: Link) {
@@ -282,7 +310,7 @@ export const whereabouts = Effect.fn(function* (link: Link) {
   });
   return {
     here: entries[currentIndex],
-    canGoBack: currentIndex > 0,
+    canGoBack: !isFirst(currentIndex, entries),
     canGoForward: currentIndex < entries.length - 1,
     ...(typeof icon === "string" && /^https?:/.test(icon) ? { favicon: icon } : {}),
   };

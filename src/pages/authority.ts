@@ -27,6 +27,9 @@ import type { PageRecord } from "./surface.js";
 export interface Change {
   readonly what: string;
   readonly to?: string;
+  /** The person's own, it leaves or stops what the page is on its way to:
+   * it waits for no server a new page's address asked. */
+  readonly leaves?: boolean;
   /** What the person's card shows of it beside the site: what it acts on, the text it types. */
   readonly rows?: readonly { readonly label: string; readonly value: string }[];
   /** Asked of the person each time, whatever the agent's mode and the
@@ -95,10 +98,12 @@ export function needsOf(
   return siteNeeds(where, agent, answers, agents, "tool");
 }
 
-/** Where a change by `agent` is asked about: the address it goes to, else the page's. */
+/** Where a change by `agent` is asked about: the address it goes to, else the
+ * one that failed to load, whose error the page shows and a reload asks for
+ * again, else the page's. */
 export const whereOf = (record: PageRecord, intent: { readonly to?: string }) => ({
   profile: record.profile.id,
-  url: intent.to ?? record.facts.url,
+  url: intent.to ?? record.facts.failed?.url ?? record.facts.url,
   driver: record.driver,
 });
 

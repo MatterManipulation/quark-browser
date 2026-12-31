@@ -1,5 +1,5 @@
-// Browser's window: the tabs, the toolbar with the address bar, an agent's
-// bar while one works in the tab, and the page, with what Browser draws over
+// Browser's window: the tabs, the toolbar with the address bar and
+// the agent that has the tab, and the page, with what Browser draws over
 // it. The tabs are in one place: the sidebar, by profile, while it is out,
 // and across the top while it is put away, which Matter's window remembers.
 import { problemOf } from "@matter/sdk";
@@ -34,7 +34,7 @@ import { type Shortcut, shortcutOf } from "../src/shortcuts.js";
 import type { PageSize } from "../src/sizes.js";
 import { noteDestinations, type PageMenu, type TabView } from "../src/view.js";
 import { AddressBar } from "./AddressBar.js";
-import { AgentBar, AgentsElsewhere } from "./AgentBar.js";
+import { AgentChip, ViewLines } from "./AgentChip.js";
 import { AnnotateLayer, NotesTray } from "./Annotate.js";
 import { Downloads } from "./Downloads.js";
 import { pictureName, profileTone, windowName, workingName, zoomStep } from "./format.js";
@@ -520,6 +520,17 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
                 ) : undefined
               }
             />
+            {front && (
+              <AgentChip
+                // Made anew, so its log closes, for another tab and as the page fills the window.
+                key={fullscreen ? "fullscreen" : front.id}
+                tab={front}
+                view={shownView}
+                narrow={narrow}
+                onTakeOver={() => call(controlCall.run({ id: front.id, change: "take" }))}
+                onResume={() => call(controlCall.run({ id: front.id, change: "resume" }))}
+              />
+            )}
             {atComputer && (front?.size || front?.sizeUnsure) && (
               <SizeChip size={front.size} anchor={sizeAnchor} groups={sizes} />
             )}
@@ -575,15 +586,7 @@ export function BrowsePlace({ params, client }: PlaceProps<typeof views, "browse
             </div>
           </div>
         </OverPageContext.Provider>
-        {front && (
-          <AgentBar
-            tab={front}
-            view={shownView}
-            onTakeOver={() => call(controlCall.run({ id: front.id, change: "take" }))}
-            onResume={() => call(controlCall.run({ id: front.id, change: "resume" }))}
-          />
-        )}
-        <AgentsElsewhere tabs={tabs} front={front?.id} onShow={show} />
+        {front && shownView && <ViewLines tab={front} view={shownView} />}
         <ProblemNotice
           problem={[
             markNoteCall.problem,

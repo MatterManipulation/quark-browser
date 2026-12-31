@@ -86,6 +86,47 @@ it.effect("a tab shows its page as Matter reports it, and its visits are kept in
   }),
 );
 
+it.effect(
+  "a tab follows its page to another address in the same document, and its later title",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* browserRig;
+      const profile = (yield* r.browser.defaultProfile).id;
+      const id = yield* r.browser.open({ url: "https://a.test/inbox", profile, owner: PERSONS });
+      yield* r.until(id, (tab) => pageOf(tab)?.loading === false);
+      const { visit } = yield* r.browser.tab(id);
+      const at = yield* handle(r, id);
+      const page = r.core.page(at);
+      const moveTo = (url: string) => {
+        page.history = [...page.history, url];
+        page.index = page.history.length - 1;
+        r.core.emit({
+          type: "cdp",
+          handle: at,
+          method: "Page.navigatedWithinDocument",
+          params: {},
+        });
+      };
+      // It moves at each step of a scroll: only where it rests is kept.
+      moveTo("https://a.test/mail/0");
+      moveTo("https://a.test/mail/1");
+      yield* TestClock.adjust("250 millis");
+      yield* r.until(id, (tab) => tab.url === "https://a.test/mail/1");
+      // The same document: no visit of its own, so what is pinned on it stays.
+      expect(yield* r.browser.tab(id)).toMatchObject({ back: true, visit });
+      // The page names what it shows a moment after it moved.
+      page.titles = { "https://a.test/mail/1": "Lunch on Friday" };
+      yield* TestClock.adjust("1 second");
+      yield* r.until(id, (tab) => tab.title === "Lunch on Friday");
+      yield* r.settled(id);
+      const kept = (yield* r.history.list(profile, "")).pages;
+      expect(kept.map(({ url, title }) => ({ url, title }))).toEqual([
+        { url: "https://a.test/mail/1", title: "Lunch on Friday" },
+        { url: "https://a.test/inbox", title: "a.test" },
+      ]);
+    }),
+);
+
 it.effect("a new tab is Browser's start, with no page until the person goes somewhere", () =>
   Effect.gen(function* () {
     const r = yield* browserRig;

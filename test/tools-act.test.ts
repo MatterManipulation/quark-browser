@@ -195,7 +195,7 @@ it.effect(
           r.tools.act({ tab, action: "click", ref: "e1", element: "the blue button" }),
         ),
       );
-      expect(said).toContain("The page was still busy: more may change.");
+      expect(said).toContain("The page is still loading: more may come.");
       expect((yield* r.browser.tab(tab)).log.at(-1)?.text).toBe("Clicked “Sign in”");
     }),
 );
@@ -288,6 +288,14 @@ it.effect(
       );
       next = opens("alert", "Saved");
       expect(yield* click()).toBe('An alert dialog opened: "Saved". Answer it with dialog.');
+      // Nor does a look: the page answers nothing, its size even, until then.
+      const before = r.core.knobs.instead;
+      r.core.knobs.instead = ({ method }) =>
+        method === "Page.handleJavaScriptDialog" ? undefined : Effect.never;
+      expect(yield* r.calling(own, r.tools.snapshot({ tab }))).toContain(
+        'alert dialog waits: "Saved". Answer it with dialog.',
+      );
+      r.core.knobs.instead = before;
       // A picture waits for nothing: the dialog holds the page, said at once.
       const refused = yield* Effect.flip(r.calling(own, r.tools.snapshot({ tab, image: true })));
       expect(refused).toMatchObject({
@@ -353,5 +361,24 @@ it.effect(
       expect(
         yield* through(r.calling(own, r.tools.act({ tab, action: "press", key: "End" }))),
       ).toMatch(/^Scrolled to 4200 px from the page's top \(snapshot s\d+\)\.$/);
+    }),
+);
+
+it.effect(
+  "an answer that didn't wait for the page's own changes says the page was still busy; a quiet page's doesn't",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* browserRig;
+      const { tab } = yield* open(r, own);
+      const busy = "The page was still busy: more may change.";
+      const hover = through(r.calling(own, r.tools.act({ tab, action: "hover", ref: "e1" })));
+      expect(yield* hover).not.toContain(busy);
+      r.core.knobs.instead = ({ method, params }) =>
+        method === "Runtime.evaluate" && /function \(needMs/.test(String(params.expression))
+          ? Effect.succeed({
+              result: { value: { done: true, idle: 120, active: false, steady: true } },
+            })
+          : undefined;
+      expect(yield* hover).toContain(busy);
     }),
 );

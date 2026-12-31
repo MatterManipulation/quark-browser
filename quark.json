@@ -39,7 +39,7 @@
     },
     {
       "title": "Watch an agent work",
-      "body": "An agent's tabs open in the background. Click one to watch its actions below the address bar. The working banner goes away two seconds after the last call. Click or type in the page, including between calls, or choose **Take over**, to pause the agent until you choose **Resume**. Scrolling leaves the agent in control. **Inspect the page** also takes over. Close the agent's tabs when you're done."
+      "body": "An agent's tabs open in the background. Click one to watch, and the agent's name beside the address to see what it did. Click or type in the page, including between calls, or choose **Take over**, to pause the agent until you choose **Resume**. Scrolling leaves the agent in control. **Inspect the page** also takes over. Close the agent's tabs when you're done."
     },
     {
       "title": "What agents ask first",

@@ -22,6 +22,7 @@ import * as Result from "effect/Result";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { siteName } from "../addresses.js";
 import type { Link, LinkFailure } from "../devtools/link.js";
+import { attend } from "../devtools/reads.js";
 import { AgentGone, NotShown, PageChanged, SurfaceGone } from "../failures.js";
 import {
   agentEnded,
@@ -33,7 +34,7 @@ import {
   ownTakes,
 } from "./authority.js";
 import { askEach, askSite, type Consent, consent, keep, needsToOpen } from "./consent.js";
-import { apply, configure, type Inner, linkTo, need, setUpIfNeeded } from "./inner.js";
+import { apply, change, configure, type Inner, linkTo, need, setUpIfNeeded } from "./inner.js";
 import type { AgentActor, OwnActor } from "./model.js";
 import { syncCards } from "./requests.js";
 import { during, endDrive, type PageRecord, type Surface, until } from "./surface.js";
@@ -56,8 +57,9 @@ export interface At {
   ) => Effect.Effect<unknown, LinkFailure>;
 }
 
-/** The page's guest is drawn and set up. */
-const ready = (inner: Inner, surface: Surface) =>
+/** The page's guest is drawn and set up; for who `leaves`, up to where it was
+ * meant to go having been asked for. */
+const ready = (inner: Inner, surface: Surface, leaves = false) =>
   Effect.gen(function* () {
     const drawn = yield* until(surface, (record) => !!record.core?.attached).pipe(
       Effect.timeoutOption(SHOWN_MS),
@@ -66,11 +68,14 @@ const ready = (inner: Inner, surface: Surface) =>
     yield* setUpIfNeeded(inner, surface);
     const { setup, core } = yield* until(
       surface,
-      (record) => record.setup.state !== "running" || !record.core?.attached,
+      (record) =>
+        record.setup.state !== "running" ||
+        (leaves && !!record.setup.asked) ||
+        !record.core?.attached,
     );
     if (setup.state === "failed") return yield* Effect.fail(setup.failure);
     // Its guest went as it was set up.
-    if (setup.state !== "ready" || !core?.attached) return yield* new PageChanged();
+    if (setup.state === "none" || !core?.attached) return yield* new PageChanged();
   });
 
 /** The page's record while Browser still has the page. */
@@ -98,7 +103,7 @@ const stage = <A, E, R, E2>(
  * Matter says what happened in order (the person's input before the revision
  * it moved), so a stage the person's input ended is ended by it, not by the
  * refusal. */
-const found = (inner: Inner, surface: Surface) =>
+export const found = (inner: Inner, surface: Surface) =>
   SubscriptionRef.get(surface.record).pipe(
     Effect.map((record): At => {
       const expectedRevision = record.core?.revision ?? "";
@@ -118,6 +123,24 @@ const found = (inner: Inner, surface: Surface) =>
       };
     }),
   );
+
+/** How long a page that rested is given to draw what it put off. */
+const CATCH_UP_MS = 100;
+
+/** Has the page think it is seen before anything of an agent's reaches it, and
+ * from then on. Its answer isn't waited for: a page's commands go in order,
+ * and one its dialog or its own script holds answers late or never. */
+const attended = (inner: Inner, surface: Surface) =>
+  Effect.gen(function* () {
+    if ((yield* SubscriptionRef.get(surface.record)).attended) return;
+    const { link } = yield* found(inner, surface);
+    yield* attend(link).pipe(
+      Effect.andThen(change(surface, (record) => ({ ...record, attended: true }))),
+      Effect.exit,
+      Effect.forkDetach({ startImmediately: true }),
+    );
+    yield* Effect.sleep(CATCH_UP_MS);
+  });
 
 /** After a take that changed who drives: everything that stood on the page
  * before ends, and the page's own requests go to the person or wait. */
@@ -238,6 +261,7 @@ export const agentReads = <A, E, R>(
       moved(
         ready(inner, surface).pipe(
           Effect.andThen(present),
+          Effect.andThen(attended(inner, surface)),
           Effect.andThen(found(inner, surface)),
           Effect.flatMap(work),
         ),
@@ -288,6 +312,7 @@ export const agentChanges = <A, E, R>(
           const stood = yield* SubscriptionRef.get(surface.record);
           const [answers, agents] = yield* now;
           yield* Effect.fromResult(agentGoesOn(stood, agent, intent, pass, answers, agents));
+          yield* attended(inner, surface);
           // An agent's change goes to the document it was decided for, no other.
           return yield* changing(
             inner,
@@ -335,7 +360,7 @@ export const ownChanges = <A, E, R>(
   Effect.gen(function* () {
     const surface = yield* need(inner, handle);
     const why = ownWhy(inner, surface);
-    yield* stage([surface.changes], ready(inner, surface), why);
+    yield* stage([surface.changes], ready(inner, surface, intent.leaves), why);
     yield* take(surface, (record) => ownTakes(record, actor, intent.what)).pipe(
       Effect.flatMap((driverChanged) => driverEnded(inner, surface, driverChanged)),
     );

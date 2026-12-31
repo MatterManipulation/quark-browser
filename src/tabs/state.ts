@@ -90,6 +90,9 @@ export interface TabsState {
   readonly open: boolean;
   /** Each tab's recording, by the tab's id: the one place one is kept. */
   readonly recordings: ReadonlyMap<string, Recording>;
+  /** How far each download going on has come, by its id, as last heard: kept
+   * here and not in the saved list, which a restart couldn't go on from. */
+  readonly progress: ReadonlyMap<string, Pick<Download, "received" | "total">>;
   /** The last tab the person's page opened in front, for the window showing that page. */
   readonly opened?: { readonly tab: string; readonly to: string; readonly n: number };
   /** The last shortcut pressed in a page, for the window showing its tab. */
@@ -248,7 +251,9 @@ export function viewOf(
       return { ...profile, ...(clear ? { clear } : {}) };
     }),
     tabs: state.tabs.map((tab) => tabView(state, tab, run.now)),
-    downloads: stored.downloads,
+    downloads: stored.downloads.map((each) =>
+      each.state === "going" ? { ...each, ...state.progress.get(each.id) } : each,
+    ),
     choices: stored.choices,
     grants: run.grants,
     windows: drawing(state),

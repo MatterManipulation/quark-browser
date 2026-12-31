@@ -37,7 +37,7 @@ import {
   waitFor,
 } from "./acting.js";
 import { describeCalls } from "./describing.js";
-import type { Inner } from "./inner.js";
+import { goesOnIn, type Inner } from "./inner.js";
 import { snapshot } from "./reading.js";
 import { noReads } from "./reads.js";
 import { logs, status } from "./status.js";
@@ -45,6 +45,10 @@ import { logs, status } from "./status.js";
 export const makeAgentTools = (browser: typeof Browser.Service) =>
   Effect.gen(function* () {
     const inner: Inner = { browser, reads: yield* Ref.make(noReads) };
+    /** Changes the page, or waits for it to change: its words read on after
+     * that are of the page as it is then. */
+    const changing = <A, E, R>(tab: string, work: Effect.Effect<A, E, R>) =>
+      work.pipe(Effect.ensuring(goesOnIn(inner, tab, { paging: undefined })));
     return {
       describe: describeCalls(inner),
       openTab: (agent: CallAgent, url: string, profile?: string) =>
@@ -52,15 +56,17 @@ export const makeAgentTools = (browser: typeof Browser.Service) =>
       status: (input: StatusInput) => status(inner, input),
       open: (input: OpenInput) => open(inner, input),
       snapshot: (input: SnapshotInput) => browser.during(input.tab, snapshot(inner, input)),
-      act: (input: ActInput) => browser.during(input.tab, act(inner, input)),
-      upload: (input: UploadInput) => browser.during(input.tab, upload(inner, input)),
-      navigate: (input: NavigateInput) => browser.during(input.tab, navigate(inner, input)),
-      waitFor: (input: WaitInput) => waitFor(inner, input),
-      dialog: (input: DialogInput) => dialog(inner, input),
+      act: (input: ActInput) => changing(input.tab, browser.during(input.tab, act(inner, input))),
+      upload: (input: UploadInput) =>
+        changing(input.tab, browser.during(input.tab, upload(inner, input))),
+      navigate: (input: NavigateInput) =>
+        changing(input.tab, browser.during(input.tab, navigate(inner, input))),
+      waitFor: (input: WaitInput) => changing(input.tab, waitFor(inner, input)),
+      dialog: (input: DialogInput) => changing(input.tab, dialog(inner, input)),
       resize: (input: ResizeInput) => resize(inner, input),
       record: (input: RecordInput) => record(inner, input),
       close: (input: CloseInput) => close(inner, input),
-      evaluate: (input: EvaluateInput) => evaluate(inner, input),
+      evaluate: (input: EvaluateInput) => changing(input.tab, evaluate(inner, input)),
       logs: (input: LogsInput) => logs(inner, input),
     };
   });

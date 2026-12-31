@@ -419,11 +419,13 @@ test("the window's words: sizes, downloads, who drives, find, zoom steps and pro
   expect(downloadLine({ ...download, state: "going", total: 3_000_000 })).toBe("1.5 MB of 3.0 MB");
   expect(downloadLine({ ...download, state: "failed" })).toBe("Failed");
   expect(downloadLine({ ...download, state: "held" })).toBe("Waiting for your answer");
-  expect(drivingLine({ driver: { kind: "agent", agent: CLAUDE }, agentAt: "acting" })).toEqual({
+  expect(drivingLine({ driver: { kind: "agent", agent: CLAUDE } })).toEqual({
+    who: "Matter's agent",
     text: "Matter's agent is working here",
     tone: "agent",
   });
   expect(drivingLine({ driver: { kind: "person", from: OTHER } })).toEqual({
+    who: "Project planner",
     text: "You took over from Project planner",
     tone: "waiting",
   });
@@ -432,9 +434,12 @@ test("the window's words: sizes, downloads, who drives, find, zoom steps and pro
   expect(
     drivingLine({
       driver: { kind: "agent", agent: { id: "outside:1", name: "an agent outside Matter" } },
-      agentAt: "acting",
     }),
-  ).toEqual({ text: "An agent outside Matter is working here", tone: "agent" });
+  ).toEqual({
+    who: "An agent outside Matter",
+    text: "An agent outside Matter is working here",
+    tone: "agent",
+  });
   expect(foundLine({ matches: 0, active: 0 })).toBe("No matches");
   expect(foundLine({ matches: 12, active: 3 })).toBe("3 of 12");
   expect(zoomStep([0.5, 1, 1.5], 1, 1)).toBe(1.5);
