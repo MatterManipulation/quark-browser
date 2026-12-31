@@ -1,6 +1,6 @@
 // Over a tab's page on a phone while an agent has the tab, or waits for the
-// person: who, what it did last with the rest folded under it, and Take over
-// or Resume. At the desk this is beside the address (`AgentChip`).
+// person: who, what it did last, which opens to all it did, and Take over or
+// Resume. At the desk this is beside the address (`AgentChip`).
 import { useState } from "react";
 import type { TabView } from "../src/view.js";
 import { AgentLog } from "./AgentChip.js";
@@ -38,7 +38,7 @@ export function PhoneAgent({
             aria-label={open ? "Hide what the agent did" : "Show what the agent did"}
             onClick={() => setOpen((was) => !was)}
           >
-            <span>{last.text}</span>
+            <span>{open ? "Hide" : last.text}</span>
             <Icon name={open ? "up" : "down"} size={14} />
           </button>
         )}
@@ -50,7 +50,7 @@ export function PhoneAgent({
           {agent ? "Take over" : "Resume"}
         </button>
       </div>
-      {open && <AgentLog log={tab.log.slice(0, -1)} />}
+      {open && <AgentLog log={tab.log} />}
     </section>
   );
 }

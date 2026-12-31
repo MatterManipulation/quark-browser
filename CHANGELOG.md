@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- On a phone Browser is a list of your tabs, each led by its site's icon, or a letter in the site's colour, with who works in each, and a page for each one. It says where the tab is open, shows its picture while Browser is on screen there, else its site's mark and why, and has **Open in this phone's browser**, **Copy address**, **Reload** and **Close tab**. The bar at the foot is its address. **Take over**, your notes and what a page asks are there too. Closing a tab, there or anywhere else, returns to the list.
+- On a phone Browser is a list of your tabs, each led by its site's icon, or a letter in the site's colour, with who works in each, and a page for each one. It says where the tab is open, shows its picture while Browser is on screen there, else its site's mark and why, and has **Open in this phone's browser**, **Copy address**, **Reload** (**Stop** while it loads) and **Close tab**. The bar at the foot is its address. **Take over**, your notes and what a page asks are there too. Closing a tab, there or anywhere else, returns to the list.
 - When an agent’s script on a page never ends, or you stop it, Browser goes on. Before, every tab froze, yours too, until Browser restarted. The same for anything else a stuck page leaves unanswered.
 - A page that never finishes loading (a picture that never answers) no longer holds an agent up for 15 seconds a step: it reads and acts on the page after a few seconds, once all it still waits for is a picture or the like, and is told it is still loading. A dropped connection, or a link that opens no page, no longer leaves a tab loading for good.
 - In a new tab whose site doesn't answer, you can type another address or press Stop: the tab no longer waits for that site first.

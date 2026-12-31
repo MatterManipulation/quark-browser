@@ -76,8 +76,9 @@ export interface Mirror {
   /** Browser's isolated world in the document shown, once made. */
   readonly world?: number;
   /** The icon Browser itself loads in the document shown, by the mark on its
-   * address (`pages/icon.ts`): once it has `loaded`, no policy refused it. */
-  readonly icon?: { readonly mark: string; readonly loaded?: true };
+   * address (`pages/icon.ts`): `settled` once no report that the page's policy
+   * refused it is still to come. */
+  readonly icon?: { readonly mark: string; readonly settled?: true };
   /** The accessibility domain is on for the document shown. */
   readonly accessibility: boolean;
   /** Browser's script painting a plain page white in new documents, by its id. */
@@ -313,13 +314,14 @@ function requestSent(mirror: Mirror, p: Params, at: number): Mirror {
     | { method?: string; url?: string; urlFragment?: string; headers?: Record<string, string> }
     | undefined;
   if (typeof p.requestId !== "string" || !request?.url) return mirror;
-  // Browser's own load of an icon, or the report that the page's policy
-  // refused it, which none of the page's own scripts or tags made.
+  // Browser's own load of an icon, and the one report that the page's policy
+  // refused it, which comes before it and none of the page's scripts or tags made.
   const { icon } = mirror;
   const reports =
     request.headers?.["Content-Type"] === "application/csp-report" &&
     (p.initiator as { type?: unknown } | undefined)?.type === "other";
-  if (icon && (request.urlFragment === `#${icon.mark}` || (reports && !icon.loaded))) return mirror;
+  if (icon && (request.urlFragment === `#${icon.mark}` || (reports && !icon.settled)))
+    return { ...mirror, icon: { mark: icon.mark, settled: true } };
   const requests = new Map(mirror.requests);
   requests.set(p.requestId, {
     method: String(request.method ?? "GET"),

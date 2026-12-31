@@ -44,11 +44,17 @@ export function useTabActs(client: Pick<QuarkClient, "openExternal">) {
           icon: "copy",
           onSelect: () => said(navigator.clipboard.writeText(url)),
         },
-        {
-          label: "Reload",
-          icon: "reload",
-          onSelect: () => void move({ id: tab.id, go: "reload", press: true }),
-        },
+        tab.state.state === "loading"
+          ? {
+              label: "Stop",
+              icon: "stop",
+              onSelect: () => void move({ id: tab.id, go: "stop", press: true }),
+            }
+          : {
+              label: "Reload",
+              icon: "reload",
+              onSelect: () => void move({ id: tab.id, go: "reload", press: true }),
+            },
       ];
     },
   };

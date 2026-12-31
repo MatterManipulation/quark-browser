@@ -210,6 +210,7 @@ export function tabView(state: TabsState, tab: Tab, now: number): TabView {
     ...(handle ? { handle } : {}),
     visit: tab.visit,
     state: tabState(tab),
+    ...(page?.loading && page.usable ? { usable: true as const } : {}),
     ...(tab.page.state === "waking" && tab.page.asking ? { asking: true as const } : {}),
     back: page?.canGoBack ?? false,
     forward: page?.canGoForward ?? false,

@@ -168,8 +168,7 @@ export const capture = (
 export const ownPicture = (inner: Inner, handle: WebHandle, area?: WebRect, document?: string) =>
   ownReads(inner, handle, pictured(inner, area, document));
 
-/** The page has drawn a frame: Chromium refuses a picture of one that hasn't
- * since a window gave it a place. */
+/** The page has drawn a frame, with all that was done in it. */
 export const framed = (inner: Inner, handle: WebHandle) =>
   ownReads(inner, handle, ({ link }) => frame(link));
 

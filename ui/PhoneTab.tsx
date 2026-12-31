@@ -219,6 +219,10 @@ function Recent({
   );
 }
 
+/** Whether its page is there to look at: one that loaded, or that goes on
+ * loading what its content doesn't need, as many never end. */
+const isThere = (tab: TabView) => tab.state.state === "ready" || tab.usable === true;
+
 /** Where the tab's page is, or why it isn't: a page loads only while one of
  * Browser's windows on its computer is there to draw it (`drawn`). */
 export function standing(
@@ -235,7 +239,7 @@ export function standing(
     return tab.state.problem.code === "PAGE_GONE"
       ? "This page crashed."
       : tab.state.problem.message;
-  if (tab.state.state !== "ready")
+  if (!isThere(tab))
     return drawn ? `Loading on ${where}.` : `Loads once Browser is open on ${where}.`;
   return `Open in Matter on ${where}${profile ? `, in ${profile}` : ""}.`;
 }
@@ -260,14 +264,15 @@ function Picture({
   closed: boolean;
   drawn: boolean;
 }) {
-  const open = !tab.loadFailed && tab.state.state === "ready";
+  const open = !tab.loadFailed && isThere(tab);
   const drawn = placed && open;
   // What the picture was asked for: it may come once the page moved on.
   const [of, setOf] = useState<{ now: string; visit: number }>();
   const picture = useRead(browserService.picture, drawn && of ? { id: tab.id } : undefined);
   const { again } = picture;
-  // An app's page moves on without a visit, and names what it shows a moment after.
-  const now = [tab.visit, tab.url, tab.title, tab.log.at(-1)?.at].join("\n");
+  // An app's page moves on without a visit, and names what it shows a moment
+  // after; one pictured as it loads has the rest once it loaded.
+  const now = [tab.visit, tab.url, tab.title, tab.usable, tab.log.at(-1)?.at].join("\n");
   const asked = useRef(0);
   // Asked again, one on its way would begin anew: it comes first.
   const coming = picture.kind === "loading";

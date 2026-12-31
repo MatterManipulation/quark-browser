@@ -9,10 +9,21 @@ const ICON = "https://cdn.test/icon.png";
 const PNG = Buffer.from("a png").toString("base64");
 const WORK = { id: "7a2d3b5f-2c8e-4d4b-8f30-1b2c3d4e5f60", kind: "persistent" as const };
 
+/** A policy's report, as Chromium says it is sent. */
+const REPORT = {
+  method: "POST",
+  url: "https://a.test/csp",
+  headers: { "Content-Type": "application/csp-report" },
+  hasPostData: true,
+};
+
 /** Has pages name `icon` as theirs, which loads or doesn't (`loads`) and
  * holds `content`; each load is heard as Chromium says it, after a report
  * that a policy refused it when it did. Answers the addresses loaded. */
-const named = (r: Rig, site: { icon: string; loads: boolean; content: string }) => {
+const named = (
+  r: Rig,
+  site: { icon: string; loads: boolean; content: string; refused?: boolean },
+) => {
   const loaded: string[] = [];
   const sends = (handle: string, requestId: string, type: string, request: object) => {
     const said = { requestId, type, initiator: { type: "other" } };
@@ -37,13 +48,7 @@ const named = (r: Rig, site: { icon: string; loads: boolean; content: string }) 
     const [, url, mark] = /icon\.src = "([^"#]*)(#[^"]*)"/.exec(expression) ?? [];
     if (!url) return undefined;
     loaded.push(url);
-    if (!site.loads)
-      sends(handle, "report", "Other", {
-        method: "POST",
-        url: "https://a.test/csp",
-        headers: { "Content-Type": "application/csp-report" },
-        hasPostData: true,
-      });
+    if (site.refused ?? !site.loads) sends(handle, "report", "Other", REPORT);
     sends(handle, "icon", "Image", { method: "GET", url, urlFragment: mark });
     return Effect.succeed({ result: { value: site.loads } });
   };
@@ -95,6 +100,35 @@ it.effect("an icon the page can't load, or one too big, is none, and is not aske
     const other = yield* r.opened(own);
     for (const _ of [1, 2]) expect(yield* through(r.pages.icon(other, big))).toBeUndefined();
     expect(loaded).toEqual([big]);
+  }),
+);
+
+it.effect.each([
+  { why: "refused", refused: true },
+  { why: "missing", refused: false },
+])("a policy's report of anything but a $why icon of Browser's stays in an agent's log", (icon) =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    named(r, { icon: ICON, loads: false, content: PNG, ...icon });
+    const handle = yield* r.opened(own);
+    expect(yield* through(r.pages.icon(handle, ICON))).toBeUndefined();
+    // One the page brought about later, as its icon's own came.
+    r.core.emit({
+      type: "cdp",
+      handle,
+      method: "Network.requestWillBeSent",
+      params: { requestId: "later", type: "Other", initiator: { type: "other" }, request: REPORT },
+    });
+    r.core.emit({
+      type: "cdp",
+      handle,
+      method: "Network.responseReceived",
+      params: { requestId: "later", type: "Other", response: { status: 200 } },
+    });
+    yield* r.heard(handle);
+    expect((yield* r.calling(own, r.pages.logs(handle, own, 0))).network).toMatchObject([
+      { method: "POST", url: REPORT.url },
+    ]);
   }),
 );
 

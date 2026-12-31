@@ -12,6 +12,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { FULLSCREEN_EXIT, FULLSCREEN_OFF, FULLSCREEN_ON } from "../src/devtools/guards.js";
@@ -625,6 +626,33 @@ it.effect(
       yield* Fiber.interrupt(phone);
       expect((yield* r.browser.tab(tab)).watched).toBeUndefined();
       expect(r.opened).toEqual([]);
+    }),
+);
+
+it.effect(
+  "a tab a phone shows that slept as the last window closed is drawn again each time one is there again",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* browserRig;
+      const tab = yield* r.tab("https://a.test/");
+      const drawn = yield* Queue.unbounded<void>();
+      const phone = yield* Effect.forkChild(
+        r.browser.watched(tab, Effect.asVoid(Queue.offer(drawn, undefined))),
+      );
+      yield* Queue.take(drawn);
+      for (const window of ["w0", "w1"]) {
+        yield* r.browser.present(window, false);
+        yield* TestClock.adjust(LEFT_MS);
+        yield* r.until(tab, ({ page }) => page.state === "asleep");
+        yield* r.browser.present("w1", true);
+        yield* Queue.take(drawn);
+        expect((yield* r.browser.need(tab)).page.state).toBe("open");
+      }
+      // Another window beside it is no news.
+      yield* r.browser.present("w2", true);
+      yield* Effect.yieldNow;
+      expect(yield* Queue.size(drawn)).toBe(0);
+      yield* Fiber.interrupt(phone);
     }),
 );
 

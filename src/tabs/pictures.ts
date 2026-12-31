@@ -12,9 +12,10 @@ import { handleFor } from "./life.js";
  * and a page behind another draws about one a second. */
 const DRAWN_MS = 2_500;
 
-/** Reads the same still page for a held preview and the person's saved picture.
- * A phone that shows the tab asks right after each step in it, which the page
- * may not have drawn yet. */
+/** The page as it is drawn now, for a held preview or a phone. A phone that
+ * shows the tab asks right after a window gave it a place, when Chromium
+ * refuses a picture until it has drawn, and after each step in it, which it may
+ * not have drawn yet. */
 export const picture = Effect.fn(function* (core: Core, id: string) {
   const handle = yield* handleFor(core, id);
   if ((yield* SubscriptionRef.get(core.state)).watched.includes(id))
@@ -27,7 +28,7 @@ export const picture = Effect.fn(function* (core: Core, id: string) {
  * person's save dialog chose (and asked before replacing a file there). */
 export const savePicture = Effect.fn(function* (core: Core, id: string, path: string) {
   if (!isAbsolute(path) || !basename(path)) return yield* new SavePathRefused();
-  const shot = yield* picture(core, id);
+  const shot = yield* core.pages.picture(yield* handleFor(core, id));
   yield* Effect.tryPromise({
     try: () => writeFile(path, Buffer.from(shot.png, "base64")),
     catch: (cause) => new SaveFailed({ cause }),

@@ -357,6 +357,38 @@ test("a tab's picture on a phone keeps that pace from page to page too: the firs
   expect(taken()).toBe(4);
 });
 
+test("a page that goes on loading is pictured on a phone once it is usable, and anew once it loaded", async () => {
+  vi.useFakeTimers();
+  const studio = computer("studio", []);
+  const taken = () => studio.run.callsOf(browserService.picture).length;
+  studio.run.on(browserService.picture, () => ({ png: `${taken()}` }));
+  studio.run.set(browserService.watch, true, { id: "babcdef01" });
+  const at = async (over: Partial<TabView>) => {
+    const tab = tabOf({ handle: "h1", ...over });
+    await draw([studio], page({ ...studio, view: { ...studio.view, windows: 1, tabs: [tab] } }));
+  };
+  await at({ state: { state: "loading" } });
+  expect(taken()).toBe(0);
+  expect(document.body.textContent).toContain("Loading on studio.");
+  await at({ state: { state: "loading" }, usable: true });
+  expect(taken()).toBe(1);
+  expect(document.body.textContent).toContain("Open in Matter on studio.");
+  await at({});
+  await act(async () => vi.advanceTimersByTime(3_000));
+  expect(taken()).toBe(2);
+});
+
+test("a page still loading is stopped from a phone where one that loaded is reloaded", async () => {
+  const studio = computer("studio", [tabOf({ state: { state: "loading" } })]);
+  studio.run.on(browserService.history, () => undefined);
+  await draw([studio], page(studio));
+  expect(button("Reload")).toBeUndefined();
+  await press("Stop");
+  expect(studio.run.callsOf(browserService.history)).toEqual([
+    { id: "babcdef01", go: "stop", press: true },
+  ]);
+});
+
 test("a page that goes on to another address without loading is pictured anew on a phone, and once it names what it shows", async () => {
   vi.useFakeTimers();
   const studio = computer("studio", []);
@@ -630,6 +662,18 @@ test("a tab an agent drives can be taken over from a phone whether or not the ag
   await draw([studio], page(studio));
   await press("Take over");
   expect(studio.run.callsOf(browserService.control)).toEqual([{ id: "babcdef01", change: "take" }]);
+});
+
+test("what an agent did is listed whole on a phone, its last step no longer beside its name", async () => {
+  const log = ["Opened shop.test", "Typed into “Notes”"].map((text, at) => ({ at, text }));
+  const studio = computer("studio", [tabOf({ ...agents, log })]);
+  await draw([studio], page(studio));
+  const said = () => document.querySelector(".browser-phone-agent")?.textContent;
+  expect(said()).toBe("Claude is working hereTyped into “Notes”Take over");
+  await press("Show what the agent did");
+  const steps = [...document.querySelectorAll(".browser-agent-log span")];
+  expect(steps.map((step) => step.textContent)).toEqual(["Typed into “Notes”", "Opened shop.test"]);
+  expect(button("Hide what the agent did")?.textContent).toBe("Hide");
 });
 
 test("a page's question is answered from the phone, in the site's name", async () => {

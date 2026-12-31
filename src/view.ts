@@ -96,6 +96,8 @@ const tabSchema = Schema.Struct({
     Schema.Struct({ state: Schema.Literal("asleep") }),
     Schema.Struct({ state: Schema.Literal("failed"), problem: problemSchema }),
   ]),
+  /** It goes on loading, but nothing its content needs is still to come. */
+  usable: Schema.optionalKey(Schema.Literal(true)),
   back: Schema.Boolean,
   forward: Schema.Boolean,
   /** Zoom as a factor, 1 at 100%. */

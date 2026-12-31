@@ -223,6 +223,11 @@ it.effect(
       yield* TestClock.adjust("1 millis");
       expect(yield* Fiber.join(slow)).toEqual({ png: PNG.data });
       draws = Effect.never;
+      // A picture saved at the desk waits for nothing.
+      const folder = mkdtempSync(join(tmpdir(), "browser-picture-"));
+      yield* r.browser.savePicture(id, join(folder, "page.png"));
+      expect(existsSync(join(folder, "page.png"))).toBe(true);
+      rmSync(folder, { recursive: true, force: true });
       const undrawn = yield* Effect.forkChild(r.browser.picture(id));
       yield* TestClock.adjust("3 seconds");
       expect(yield* Fiber.join(undrawn)).toEqual({ png: PNG.data });

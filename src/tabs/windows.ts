@@ -15,7 +15,7 @@ import type { Shortcut } from "../shortcuts.js";
 import type { PageMenu } from "../view.js";
 import { type Core, need, until } from "./core.js";
 import { sleepUnkept, wake } from "./life.js";
-import { drawing, handleOf, pageOf, tabOf } from "./state.js";
+import { drawing, pageOf, tabOf } from "./state.js";
 
 /** How long a window Browser asked for has to say it opened before Browser asks again. */
 const WINDOW_OPENING_MS = 5_000;
@@ -99,23 +99,24 @@ const undrawn = (core: Core, tab: string) =>
   );
 
 /** Has the tab's page drawn out of sight for as long as this runs, as a
- * phone's page shows it, and says `drawn` once it is. It wakes as one of
- * Browser's windows is there to draw it; with none open it opens none. */
+ * phone's page shows it, and says `drawn` once it has its place. It wakes each
+ * time one of Browser's windows is there again to draw it; with none open it
+ * opens none. */
 const watched = <E>(core: Core, tab: string, drawn: Effect.Effect<void, E>) => {
   const said = (add: readonly string[]) =>
     SubscriptionRef.update(core.state, (all) => ({
       ...all,
       watched: [...all.watched.filter((each) => each !== tab), ...add],
     }));
-  const draws = SubscriptionRef.changes(core.state).pipe(
-    Stream.filter((all) => drawing(all) > 0),
-    Stream.runHead,
-    Effect.andThen(wake(core, tab)),
+  const draw = wake(core, tab).pipe(
     Effect.andThen(until(core, tab, (each) => !!pageOf(each)?.shown)),
-    // One that went on meanwhile has its place all the same.
-    Effect.flatMap((each) => Effect.ignore(core.pages.framed(handleOf(each) ?? ""))),
     Effect.andThen(drawn),
-    Effect.andThen(Effect.never),
+  );
+  const draws = SubscriptionRef.changes(core.state).pipe(
+    Stream.map((all) => drawing(all) > 0),
+    Stream.changes,
+    Stream.filter((there) => there),
+    Stream.runForEach(() => draw),
   );
   return Effect.acquireUseRelease(
     said([tab]),

@@ -25,9 +25,6 @@ const read = Effect.fn(function* (link: Link, url: string) {
   yield* link.remember((mirror) => ({ ...mirror, icon: { mark } }));
   const loaded = yield* evaluate(link, load(`${url}#${mark}`), { contextId, awaitPromise: true });
   if (!loaded) return undefined;
-  yield* link.remember((mirror) =>
-    mirror.icon?.mark === mark ? { ...mirror, icon: { mark, loaded: true } } : mirror,
-  );
   const { main } = yield* frames(link);
   const { content } = yield* link.send<{ content: string }>("Page.getResourceContent", {
     frameId: main.id,
