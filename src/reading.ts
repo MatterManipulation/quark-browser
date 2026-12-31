@@ -2,7 +2,7 @@
 // short refs, a small first view of what can be acted on, a subtree, the
 // page's text or the whole tree in pages, and what changed between two reads.
 // Pure, so it is tested on outlines as Browser makes them.
-import { type Line, runTogether } from "./outline.js";
+import { HEADERS, type Line, runTogether } from "./outline.js";
 
 /** Characters each kind of answer holds: a first view, a glance after
  * opening or moving, the changes an action made, a page of a longer read,
@@ -94,6 +94,9 @@ function wordsOf(line: Line, refs?: PageRefs, max = Number.MAX_SAFE_INTEGER): st
     (link) => (refs ? linkOf(link.name, refs.short(link.node)) : link.name),
   );
 }
+
+/** A line read as its words alone; only the whole tree says which are a table's headers. */
+const isWords = (line: Line) => line.role === "text" || HEADERS.has(line.role);
 
 /** A link as every read writes it, in a line of words or on its own. */
 const linkOf = (name: string, ref: string) => `[${name}](${ref})`;
@@ -233,7 +236,7 @@ export function firstView(all: Line[], refs: PageRefs, budget: number): Read {
     part.flatMap((line) =>
       line.role === "heading" || line.node !== undefined
         ? [shown(line, refs)]
-        : line.role !== "text"
+        : !isWords(line)
           ? []
           : withWords
             ? // Words in view, whole: a long line goes on in the next.
@@ -312,9 +315,7 @@ export function found(
     lines
       .filter((line) => `${line.role} ${line.label}`.toLowerCase().includes(wanted))
       .map((line) =>
-        line.role === "text" && line.at !== undefined
-          ? `${refs.short(line.at)} ${wordsOf(line, refs)}`
-          : shown(line, refs),
+        line.at !== undefined ? `${refs.short(line.at)} ${wordsOf(line, refs)}` : shown(line, refs),
       ),
     cursor,
     budget,
@@ -324,8 +325,8 @@ export function found(
 /** The page's readable text: headings and text, paged. */
 export function pageText(lines: Line[], refs: PageRefs, cursor: number, budget: number): Read {
   const all = lines
-    .filter((line) => line.role === "text" || line.role === "heading")
-    .map((line) => (line.role === "text" ? wordsOf(line) : shown(line, refs)));
+    .filter((line) => isWords(line) || line.role === "heading")
+    .map((line) => (isWords(line) ? wordsOf(line) : shown(line, refs)));
   return paged(all, cursor, budget);
 }
 
@@ -365,8 +366,8 @@ export function changes(before: Line[], after: Line[], refs: PageRefs, budget: n
   const wordsIn = (lines: Line[]) => {
     const counted = new Map<string, number>();
     for (const line of lines)
-      if (line.role === "text" || line.role === "heading") {
-        const key = shown(line, refs);
+      if (line.role === "heading" || (isWords(line) && line.node === undefined)) {
+        const key = isWords(line) ? wordsOf(line, refs) : shown(line, refs);
         counted.set(key, (counted.get(key) ?? 0) + 1);
       }
     return counted;
