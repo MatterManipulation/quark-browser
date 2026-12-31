@@ -30,6 +30,9 @@ export interface Link {
   readonly mirror: Effect.Effect<Mirror>;
   /** Keeps what Browser set up in the document shown (its world, its white script). */
   readonly remember: (change: (mirror: Mirror) => Mirror) => Effect.Effect<void>;
+  /** The group of the page's objects this link's operation resolves: the page
+   * can't free one, nor the view it was in, until it is let go (`letGo`). */
+  readonly objects: string;
   /** Fails once the page's own dialog is open; never succeeds. */
   readonly dialogOpened: Effect.Effect<never, DialogOpened>;
   /** How the page is drawn now, which its input goes through (`src/drawn.ts`). */
@@ -88,11 +91,13 @@ export const isolated = Effect.fn(function* (link: Link) {
   return executionContextId;
 });
 
-/** `node` as an object Browser's functions take, in Browser's isolated world. */
+/** `node` as an object Browser's functions take, in Browser's isolated world.
+ * What a function called on it answers as an object joins its group. */
 export const objectOf = Effect.fn(function* (link: Link, node: number) {
   const { object } = yield* link.send<{ object: { objectId: string } }>("DOM.resolveNode", {
     backendNodeId: node,
     executionContextId: yield* isolated(link),
+    objectGroup: link.objects,
   });
   return object.objectId;
 });

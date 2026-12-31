@@ -15,7 +15,7 @@ import type { Shortcut } from "../src/shortcuts.js";
 import { type PageSize, SIZES } from "../src/sizes.js";
 import { type BrowserView, noteDestinations, type TabView } from "../src/view.js";
 import { AddressBar } from "../ui/AddressBar.js";
-import { AgentBar, AgentsElsewhere } from "../ui/AgentBar.js";
+import { AgentChip } from "../ui/AgentChip.js";
 import { AnnotateLayer, NotesTray } from "../ui/Annotate.js";
 import { afterClosing, goneFront, useHeard, useNewTabAsked } from "../ui/BrowsePlace.js";
 import { Downloads } from "../ui/Downloads.js";
@@ -246,56 +246,71 @@ test("the address bar leaves no wait behind it when it goes right after a blur",
   }
 });
 
-test("an agent's bar says who works here and what it did last, folds its log open, and offers Take over", () => {
-  draw(
-    <AgentBar
-      tab={tab({
-        driver: { kind: "agent", agent: CLAUDE },
-        agentAt: "acting",
-        log: [
-          { at: 1, text: "Opened shop.test" },
-          { at: 2, text: "Clicked “Checkout”" },
-        ],
-      })}
-      onTakeOver={() => undefined}
-      onResume={() => undefined}
-    />,
+/** An agent's chip as a toolbar holds it, what hangs from it drawn in `layer`. */
+const chipOf = (driven: TabView, on: { take?: () => void; resume?: () => void } = {}) => (
+  <OverPageContext.Provider value={document.body}>
+    <AgentChip
+      tab={driven}
+      narrow={false}
+      onTakeOver={on.take ?? (() => undefined)}
+      onResume={on.resume ?? (() => undefined)}
+    />
+  </OverPageContext.Provider>
+);
+
+test("an agent's chip names who has the tab, opens what it did, newest first, and offers Take over", () => {
+  const take = vi.fn();
+  const driven = tab({
+    driver: { kind: "agent", agent: CLAUDE },
+    log: [
+      { at: 1, text: "Opened shop.test" },
+      { at: 2, text: "Clicked “Checkout”" },
+    ],
+  });
+  draw(chipOf(driven, { take }));
+  const name = "Matter's agent is working here. Show what it did";
+  expect(document.body.textContent).not.toContain("Clicked “Checkout”");
+  act(() => byRole("button", name)?.click());
+  const did = () => byRole("dialog", "What the agent did");
+  expect([...(did()?.querySelectorAll("li > span") ?? [])].map((each) => each.textContent)).toEqual(
+    ["Clicked “Checkout”", "Opened shop.test"],
   );
-  const bar = byRole("region", "Agent in this tab");
-  expect(bar?.textContent).toContain("Matter's agent is working here");
-  expect(bar?.textContent).toContain("Clicked “Checkout”");
-  expect(bar?.textContent).not.toContain("Opened shop.test");
-  act(() => byRole("button", "Show what the agent did")?.click());
-  expect(bar?.textContent).toContain("Opened shop.test");
-  expect(bar?.textContent?.split("Clicked “Checkout”")).toHaveLength(2);
-  expect(byRole("button", "Take over")).toBeDefined();
-  act(() =>
-    root?.render(
-      <AgentBar
-        tab={tab({ driver: { kind: "agent", agent: CLAUDE }, agentAt: "working" })}
-        onTakeOver={() => undefined}
-        onResume={() => undefined}
-      />,
-    ),
+  // The focus is still on the name that opened it.
+  act(
+    () =>
+      void byRole("button", name)?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      ),
   );
-  expect(byRole("region", "Agent in this tab")).toBeUndefined();
-  expect(byRole("button", "Take over")).toBeUndefined();
+  expect(did()).toBeUndefined();
+  act(() => byRole("button", name)?.click());
+  act(() => void document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+  expect(did()).toBeUndefined();
+  // The agent's click in the page takes the focus to nothing here: its log stays to watch.
+  const focusTo = (to: EventTarget | null) =>
+    act(
+      () =>
+        void byRole("button", name)?.dispatchEvent(
+          new FocusEvent("focusout", { bubbles: true, relatedTarget: to }),
+        ),
+    );
+  act(() => byRole("button", name)?.click());
+  focusTo(null);
+  expect(did()).toBeDefined();
+  focusTo(document.body);
+  expect(did()).toBeUndefined();
+  act(() => byRole("button", "Take over")?.click());
+  expect(take).toHaveBeenCalledOnce();
 });
 
-test("once the person took over, the bar offers Resume; with nobody else in the tab it shows nothing", () => {
+test("once the person took over, the chip offers Resume; with nobody else in the tab there is none", () => {
   const resume = vi.fn();
-  draw(
-    <AgentBar
-      tab={tab({ driver: { kind: "person", from: CLAUDE } })}
-      onTakeOver={() => undefined}
-      onResume={resume}
-    />,
-  );
-  expect(document.body.textContent).toContain("You took over from Matter's agent");
+  draw(chipOf(tab({ driver: { kind: "person", from: CLAUDE } }), { resume }));
+  expect(byRole("button", "You took over from Matter's agent. Show what it did")).toBeDefined();
   act(() => byRole("button", "Resume")?.click());
   expect(resume).toHaveBeenCalled();
-  act(() => root?.render(<AgentBar tab={tab()} onTakeOver={() => undefined} onResume={resume} />));
-  expect(document.querySelector('[aria-label="Agent in this tab"]')).toBeNull();
+  act(() => root?.render(chipOf(tab())));
+  expect(byRole("region", "Agent in this tab")).toBeUndefined();
 });
 
 test("the tray lists notes by number, removes one, and sends them to the conversation chosen", async () => {
@@ -675,40 +690,11 @@ test("tabs carry an agent's mark while it works, and each close button names its
   expect(close).toHaveBeenCalledWith("babcdef02");
 });
 
-test("an agent at work in a tab behind is said over the stage, with what it did and Go to tab; in front, or idle, nothing is; the window's name says who works", () => {
-  const show = vi.fn();
-  const docs = tab({
-    id: "babcdef02",
-    title: "Docs",
-    driver: { kind: "agent", agent: CLAUDE },
-    agentAt: "acting",
-    log: [{ at: 5, text: "Clicked “Submit”" }],
-  });
-  const tabs = [tab(), docs];
-  draw(<AgentsElsewhere tabs={tabs} front="babcdef01" onShow={show} />);
-  const line = byRole("region", "Agent at work in another tab");
-  expect(line?.textContent).toBe("Matter's agent is working in Docs · Clicked “Submit”Go to tab");
-  act(() => byRole("button", "Go to tab")?.click());
-  expect(show).toHaveBeenCalledWith("babcdef02");
-  expect(workingName("Cart", tabs)).toBe("Cart · Matter's agent working");
-  // Its tab in front says it on the page instead; an agent gone quiet isn't at work.
-  act(() => root?.render(<AgentsElsewhere tabs={tabs} front="babcdef02" onShow={show} />));
-  expect(byRole("region", "Agent at work in another tab")).toBeUndefined();
+test("the window's name says who works in its tabs, until the agent goes quiet", () => {
+  const docs = tab({ driver: { kind: "agent", agent: CLAUDE }, agentAt: "acting" });
+  expect(workingName("Cart", [tab(), docs])).toBe("Cart · Matter's agent working");
   const { agentAt: _, ...quiet } = docs;
-  act(() =>
-    root?.render(<AgentsElsewhere tabs={[tab(), quiet]} front="babcdef01" onShow={show} />),
-  );
-  expect(byRole("region", "Agent at work in another tab")).toBeUndefined();
   expect(workingName("Cart", [tab(), quiet])).toBe("Cart");
-  // Every tab it drives behind counts, as the tab list marks them, though
-  // only one was acted in lately.
-  const more = ["babcdef03", "babcdef04"].map((id) => ({ ...quiet, id, title: id }));
-  act(() =>
-    root?.render(<AgentsElsewhere tabs={[tab(), docs, ...more]} front="babcdef01" onShow={show} />),
-  );
-  expect(byRole("region", "Agent at work in another tab")?.textContent).toBe(
-    "Matter's agent is working in 3 tabsGo to tab",
-  );
 });
 
 test("the sidebar groups tabs by profile, in the person's order, and its search reads titles and addresses", () => {
@@ -1904,7 +1890,7 @@ test("a held tab while an agent works in it says so and offers Take over, as Bro
       ).element,
     ),
   );
-  expect(byRole("region", "Agent in this tab")?.textContent).toContain("Clicked Pay");
+  expect(byRole("region", "Agent in this tab")?.closest(".browser-toolbar")).toBeTruthy();
   act(() => byRole("button", "Take over")?.click());
   expect(on.control.mock.calls).toEqual([["take"]]);
 });
