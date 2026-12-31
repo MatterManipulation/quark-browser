@@ -630,16 +630,17 @@ export const goTo = (link: Link, url: string) =>
 
 export const stopLoading = (link: Link) => Effect.asVoid(link.send("Page.stopLoading"));
 
-/** Goes one page back or forward in the page's history: false when there is none there. */
+/** Goes one page back or forward in the page's history, and answers its
+ * address: none when there is no page there. */
 export const goBy = Effect.fn(function* (link: Link, by: -1 | 1) {
   const { currentIndex, entries } = yield* link.send<{
     currentIndex: number;
-    entries: { id: number }[];
+    entries: { id: number; url: string }[];
   }>("Page.getNavigationHistory");
   const entry = entries[currentIndex + by];
-  if (!entry) return false;
+  if (!entry) return undefined;
   yield* link.send("Page.navigateToHistoryEntry", { entryId: entry.id });
-  return true;
+  return entry.url;
 });
 
 /** Puts `text` where the page's caret is, in place of what is chosen there. */

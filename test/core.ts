@@ -37,6 +37,8 @@ interface FakePage {
   url: string;
   history: string[];
   index: number;
+  /** What its history calls an address, when not its host. */
+  titles?: Record<string, string>;
   documents: number;
   directives: WebDirectives;
   /** What was done to the page: clicks on nodes, text typed. */
@@ -448,7 +450,11 @@ export function fakeCore() {
       case "Page.getNavigationHistory":
         return {
           currentIndex: page.index,
-          entries: page.history.map((url, id) => ({ id, url, title: new URL(url).host })),
+          entries: page.history.map((url, id) => ({
+            id,
+            url,
+            title: page.titles?.[url] ?? new URL(url).host,
+          })),
         };
       case "Page.navigateToHistoryEntry":
         page.index = Number(params.entryId);
