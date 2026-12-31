@@ -5,10 +5,13 @@
 import { expect, it } from "@effect/vitest";
 import { type WebContextMenu, WebFailed } from "@matter/sdk";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import {
   FULLSCREEN_EXIT,
   FULLSCREEN_OFF,
@@ -18,7 +21,7 @@ import {
   PASSKEY_ENDED,
   PASSKEY_STOP,
 } from "../src/devtools/guards.js";
-import { agent, codeOf, PERSON, PROFILE, type Rig, rig } from "./rig.js";
+import { agent, codeOf, PERSON, PROFILE, type Rig, rig, through } from "./rig.js";
 
 /** The page says something to Browser, as its guard scripts do, in its console. */
 const say = (r: Rig, handle: string, what: string) =>
@@ -61,6 +64,23 @@ it.effect(
         expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
       }
     }),
+);
+
+it.effect("what a page downloads is heard of and not kept, in a guest made anew too", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const handle = yield* r.made("https://a.test/");
+    r.core.moved(handle);
+    yield* r.heard(handle);
+    const asked = () => r.core.sent.filter((each) => each.method === "Network.enable");
+    yield* r.until(handle, (state) => !state.loading && asked().length === 2);
+    for (const { params } of asked())
+      expect(params).toEqual({
+        maxTotalBufferSize: 0,
+        maxResourceBufferSize: 0,
+        maxPostDataSize: 1,
+      });
+  }),
 );
 
 it.effect("a page whose guest Matter makes anew goes back where it was", () =>
@@ -124,7 +144,7 @@ it.effect(
       say(r, handle, PASSKEY_ASKED);
       yield* r.heard(handle);
       expect((yield* r.state(handle)).passkey).toBe(true);
-      expect(yield* consoleOf(r, handle)).toEqual([]);
+      expect(yield* through(consoleOf(r, handle))).toEqual([]);
       yield* r.pages.passkeyElsewhere(handle, PERSON);
       expect(String(r.core.sent.at(-1)?.params.expression)).toContain(PASSKEY_STOP);
       say(r, handle, PASSKEY_ENDED);
@@ -239,7 +259,7 @@ it.effect(
       yield* r.heard(handle);
       expect((yield* r.state(handle)).fullscreen).toBe(true);
       // Browser's word, never the page's log.
-      expect(yield* consoleOf(r, handle)).toEqual([]);
+      expect(yield* through(consoleOf(r, handle))).toEqual([]);
       say(r, handle, FULLSCREEN_OFF);
       yield* r.heard(handle);
       expect((yield* r.state(handle)).fullscreen).toBeUndefined();
@@ -321,6 +341,136 @@ it.effect(
     }),
 );
 
+const SILENT = "https://slow.test/";
+
+/** A new tab whose address has a server that never answers: Chromium answers
+ * its navigation only once another, or a stop, takes its place. */
+const silentTab = (agents = false) =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    let ended = Deferred.makeUnsafe<{ errorText: string }>();
+    r.core.knobs.instead = ({ handle, method, params }) => {
+      if (method === "Page.navigate" || method === "Page.stopLoading")
+        Deferred.doneUnsafe(ended, Effect.succeed({ errorText: "net::ERR_ABORTED" }));
+      if (method !== "Page.navigate" || params.url !== SILENT) return undefined;
+      r.core.emit({ type: "navigation", handle, phase: "start", url: SILENT });
+      ended = Deferred.makeUnsafe();
+      return Deferred.await(ended);
+    };
+    const own = agent("own");
+    const handle = yield* r.pages.create({
+      profile: PROFILE,
+      url: SILENT,
+      ...(agents ? { agent: own } : {}),
+    });
+    const wentTo = () =>
+      r.core.sent.filter((each) => each.method === "Page.navigate").map(({ params }) => params.url);
+    yield* TestClock.adjust("1 second");
+    expect(wentTo()).toEqual([SILENT]);
+    return { r, own, handle, wentTo, ended: () => ended };
+  });
+
+it.effect("the person goes elsewhere from a new tab whose server never answers", () =>
+  Effect.gen(function* () {
+    // Their own tab, and one an agent opened, which they take.
+    for (const agents of [false, true]) {
+      const { r, handle, wentTo } = yield* silentTab(agents);
+      yield* r.pages.go(handle, { kind: "url", url: "https://b.test/" }, PERSON);
+      yield* r.until(handle, (state) => state.url === "https://b.test/" && !state.loading);
+      expect(wentTo()).toEqual([SILENT, "https://b.test/"]);
+      expect((yield* r.state(handle)).failed).toBeUndefined();
+      // Set up once, its directives applied before it first went anywhere.
+      yield* r.pages.picture(handle);
+      const { order } = r.core;
+      expect(order.filter((each) => each === "send Page.enable")).toHaveLength(1);
+      const directed = order.findIndex((each) => each.startsWith("configure "));
+      expect(directed).toBeGreaterThanOrEqual(0);
+      expect(directed).toBeLessThan(order.indexOf("send Page.navigate"));
+    }
+  }),
+);
+
+it.effect("the person stops a new tab whose server never answers, however often drawn anew", () =>
+  Effect.gen(function* () {
+    // The address it opened with, or the one they typed next.
+    for (const next of [undefined, "https://slow.test/next"]) {
+      const { r, handle, wentTo } = yield* silentTab();
+      const { instead } = r.core.knobs;
+      r.core.knobs.instead = (sent) => {
+        const answer = instead(sent);
+        return sent.params.url === next && next ? Effect.never : answer;
+      };
+      if (next) yield* r.pages.go(handle, { kind: "url", url: next }, PERSON);
+      yield* TestClock.adjust("1 second");
+      yield* r.pages.go(handle, { kind: "stop" }, PERSON);
+      yield* r.until(handle, (state) => !state.loading);
+      r.core.moved(handle);
+      yield* r.pages.picture(handle);
+      expect(wentTo()).toEqual(next ? [SILENT, next] : [SILENT]);
+    }
+  }),
+);
+
+it.effect("a new tab the person left hears nothing more of the address it opened with", () =>
+  Effect.gen(function* () {
+    const { r, handle, ended } = yield* silentTab();
+    const { instead } = r.core.knobs;
+    const first = ended();
+    // The first server's connection fails just as the next is asked, which is slow.
+    r.core.knobs.instead = (sent) => {
+      if (sent.method !== "Page.navigate") return instead(sent);
+      r.core.knobs.instead = () => undefined;
+      Deferred.doneUnsafe(first, Effect.succeed({ errorText: "net::ERR_CONNECTION_TIMED_OUT" }));
+      return Effect.never;
+    };
+    yield* r.pages.go(handle, { kind: "url", url: "https://b.test/" }, PERSON);
+    yield* r.pages.picture(handle);
+    expect((yield* r.state(handle)).failed).toBeUndefined();
+  }),
+);
+
+it.effect("a set-up tried again doesn't go where the person stopped the page from going", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const again = yield* Deferred.make<void>();
+    let enables = 0;
+    r.core.knobs.instead = ({ method }) => {
+      // Matter moved the guest's revision as it was sent off; its set-up starts over, slowly.
+      if (method === "Page.navigate")
+        return Effect.fail(new WebFailed({ reason: "WEB_STALE_REVISION", description: "Moved." }));
+      if (method === "Page.enable" && ++enables === 2)
+        return Deferred.await(again).pipe(Effect.as({}));
+      return undefined;
+    };
+    const handle = yield* r.pages.create({ profile: PROFILE, url: "https://a.test/" });
+    yield* TestClock.adjust("100 millis");
+    r.core.said(handle, {});
+    yield* TestClock.adjust("100 millis");
+    expect(enables).toBe(2);
+    yield* r.pages.go(handle, { kind: "stop" }, PERSON);
+    yield* Deferred.succeed(again, undefined);
+    yield* r.pages.picture(handle);
+    expect(r.core.sent.filter((each) => each.method === "Page.navigate")).toHaveLength(1);
+  }),
+);
+
+it.effect("agents, and all else the person does, wait for a new tab's silent server", () =>
+  Effect.gen(function* () {
+    const { r, own, handle, wentTo } = yield* silentTab(true);
+    const waits: readonly Effect.Effect<unknown, unknown>[] = [
+      r.calling(own, r.pages.snapshot(handle, {}, own)),
+      r.calling(own, r.pages.navigate(handle, { kind: "url", url: "https://b.test/" }, own)),
+      r.pages.go(handle, { kind: "reload" }, PERSON),
+      r.pages.picture(handle),
+    ];
+    const fibers = yield* Effect.forEach(waits, (each) => Effect.forkChild(Effect.exit(each)));
+    yield* TestClock.adjust("60 seconds");
+    for (const fiber of fibers) expect(fiber.pollUnsafe()).toBeUndefined();
+    expect(wentTo()).toEqual([SILENT]);
+    yield* Fiber.interruptAll(fibers);
+  }),
+);
+
 it.effect(
   "a page whose revision moves while setup is in flight retries on the new revision without duplicating init scripts",
   () =>
@@ -347,5 +497,143 @@ it.effect(
         (each) => each.handle === handle && each.method === "Page.addScriptToEvaluateOnNewDocument",
       );
       expect(scripts).toHaveLength(2);
+    }),
+);
+
+/** The page logs `args`, as DevTools tells it. */
+const logs = (r: Rig, handle: string, ...args: object[]) =>
+  r.core.emit({
+    type: "cdp",
+    handle,
+    method: "Runtime.consoleAPICalled",
+    params: { type: "log", args },
+  });
+const OBJECT = { type: "object", description: "Object", objectId: "7.1.1" };
+/** The commands that had the page let go of what it logged. */
+const lettingGo = (r: Rig) =>
+  r.core.sent.filter((each) => each.method === "Runtime.releaseObjectGroup");
+
+it.effect("a page is asked for the one stack frame Browser reads, once its console is heard", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    let hears = false;
+    const asked: unknown[] = [];
+    r.core.knobs.instead = ({ method, params }) => {
+      if (method === "Runtime.enable")
+        return Effect.yieldNow.pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              hears = true;
+              return {};
+            }),
+          ),
+        );
+      if (method !== "Runtime.setMaxCallStackSizeToCapture") return undefined;
+      // Chromium refuses it before then, which would fail the page's set-up.
+      return Effect.sync(() => {
+        asked.push({ ...params, hears });
+        return {};
+      });
+    };
+    yield* r.made();
+    expect(asked).toEqual([{ size: 1, hears: true }]);
+  }),
+);
+
+it.effect("a page lets go of the objects it logged, once for all it logged in a second", () =>
+  Effect.gen(function* () {
+    const r = yield* rig;
+    const handle = yield* r.made();
+    // Words hold nothing in the page.
+    logs(r, handle, { type: "string", value: "ready" });
+    yield* r.heard(handle);
+    yield* TestClock.adjust("5 seconds");
+    expect(lettingGo(r)).toHaveLength(0);
+    for (let n = 0; n < 50; n += 1) logs(r, handle, { type: "string", value: "state" }, OBJECT);
+    yield* r.heard(handle);
+    expect(lettingGo(r)).toHaveLength(0);
+    yield* TestClock.adjust("1 second");
+    expect(lettingGo(r)).toMatchObject([{ handle, params: { objectGroup: "console" } }]);
+    yield* TestClock.adjust("5 seconds");
+    expect(lettingGo(r)).toHaveLength(1);
+    // An error nobody caught is held as a logged one is; a refusal ends nothing.
+    r.core.knobs.instead = ({ method }) =>
+      method === "Runtime.releaseObjectGroup" ? Effect.die("target closed") : undefined;
+    for (const count of [2, 3]) {
+      r.core.emit({
+        type: "cdp",
+        handle,
+        method: "Runtime.exceptionThrown",
+        params: { exceptionDetails: { text: "Uncaught", exception: OBJECT } },
+      });
+      yield* r.heard(handle);
+      yield* TestClock.adjust("1 second");
+      expect(lettingGo(r)).toHaveLength(count);
+    }
+  }),
+);
+
+it.effect(
+  "a page too busy to let go is asked once, still heard, and never has the command taken back",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      let cancelled = false;
+      r.core.knobs.instead = ({ method }) =>
+        method === "Runtime.releaseObjectGroup"
+          ? Effect.never.pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  cancelled = true;
+                }),
+              ),
+            )
+          : undefined;
+      const scope = yield* Scope.make();
+      const handle = yield* r.made().pipe(Scope.provide(scope));
+      for (let n = 0; n < 3; n += 1) {
+        logs(r, handle, OBJECT);
+        yield* r.heard(handle);
+        yield* TestClock.adjust("2 seconds");
+      }
+      expect(lettingGo(r)).toHaveLength(1);
+      // Its next document is asked anew: the last one's objects went with it.
+      r.core.wander(handle, "https://a.test/next");
+      yield* r.until(handle, (state) => state.url === "https://a.test/next" && !state.loading);
+      logs(r, handle, OBJECT);
+      yield* r.heard(handle);
+      yield* TestClock.adjust("1 second");
+      expect(lettingGo(r)).toHaveLength(2);
+      yield* Scope.close(scope, Exit.void);
+      expect(cancelled).toBe(false);
+    }),
+);
+
+it.effect(
+  "pages one after the other, each logging, are asked at their own pace and no oftener",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* rig;
+      const handle = yield* r.made();
+      for (const at of [1, 2, 3, 4]) {
+        logs(r, handle, OBJECT);
+        yield* r.heard(handle);
+        yield* TestClock.adjust("200 millis");
+        r.core.wander(handle, `https://a.test/${at}`);
+        yield* r.until(handle, (state) => state.url === `https://a.test/${at}` && !state.loading);
+      }
+      // What the pages gone by asked for ends; the last is asked once a second.
+      for (let n = 0; n < 20; n += 1) {
+        logs(r, handle, OBJECT);
+        yield* r.heard(handle);
+        yield* TestClock.adjust("100 millis");
+      }
+      const before = lettingGo(r).length;
+      for (let n = 0; n < 50; n += 1) {
+        logs(r, handle, OBJECT);
+        yield* r.heard(handle);
+        yield* TestClock.adjust("100 millis");
+      }
+      expect(lettingGo(r).length - before).toBeLessThanOrEqual(5);
     }),
 );
