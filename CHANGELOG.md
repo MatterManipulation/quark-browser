@@ -9,6 +9,7 @@
 - An agent reading a long page no longer freezes it with each part it reads on to: it goes on in what it already read, so a page that changes itself meanwhile repeats and skips nothing.
 - With many tabs open, what an agent does shows sooner on a phone or over a slow connection: Browser sends its windows only what changed. History no longer redraws while agents work.
 - A download going on shows how far it has come: its ring and size stood still until it ended.
+- A tab that loaded a lot (a feed of pictures, video) gives the memory back: Browser had Chromium keep up to about 100 MB of each page's downloads, unread. What a page posts is no longer copied to Browser either.
 - Agent actions settle faster on the backend clock (waiting for action-triggered XHR/Fetch up to 1 s and a quiet page instead of a fixed in-page timer), avoiding background-tab timer throttling and delayed-dialog stalls, while setup retries if a new tab's revision moves mid-attach and busy network/console pages no longer redraw unrelated UI.
 - Browser's skill tells an agent how to use Browser on another of your computers.
 - A tab at another computer's `localhost` (a dev server an agent started there) shows where you sit, live reload included, as your own view of that page, where a card was. It and an agent's tab there don't move each other: where that tab goes is said, with **Go there**. **Reload** opens it anew. Where it can't load it says why, with **Try again**, and it comes back by itself once that computer does. A phone, and any other address, keep the card.
