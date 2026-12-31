@@ -27,6 +27,9 @@ import type { PageRecord } from "./surface.js";
 export interface Change {
   readonly what: string;
   readonly to?: string;
+  /** The person's own, it leaves or stops what the page is on its way to:
+   * it waits for no server a new page's address asked. */
+  readonly leaves?: boolean;
   /** What the person's card shows of it beside the site: what it acts on, the text it types. */
   readonly rows?: readonly { readonly label: string; readonly value: string }[];
   /** Asked of the person each time, whatever the agent's mode and the
