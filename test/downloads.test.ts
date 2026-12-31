@@ -177,6 +177,31 @@ it.effect(
     }),
 );
 
+it.effect("a download going on shows how far it has come, without writing its file again", () =>
+  Effect.gen(function* () {
+    const r = yield* browserRig;
+    const folder = yield* theirFolder(r);
+    const { handle } = yield* personTab(r);
+    const event = { id: "d1", handle, name: "film.mp4" };
+    const going = (received: number) =>
+      word({ ...event, state: "progressing", received, total: 1_000 });
+    r.core.download(going(0));
+    yield* listed(r, "d1", (each) => each.state === "going");
+    const file = yield* r.keptNow("downloads.json");
+    for (const received of [300, 900]) {
+      r.core.download(going(received));
+      yield* listed(r, "d1", (each) => each.received === received);
+    }
+    expect(yield* r.keptNow("downloads.json")).toBe(file);
+    const path = yield* staged(r, "d1", "film");
+    r.core.download(word({ ...event, state: "completed", path, received: 1_000, total: 1_000 }));
+    expect(yield* listed(r, "d1", (each) => each.state === "done")).toMatchObject({
+      received: 1_000,
+      path: join(folder, "film.mp4"),
+    });
+  }),
+);
+
 it.effect(
   "the person's downloads go to their folder under a free name, or wait for them to choose where; one a page started alone is theirs to keep",
   () =>

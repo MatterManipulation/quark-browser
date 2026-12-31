@@ -1,4 +1,4 @@
-// Call activity controls the working banner; taking over and keeping an
+// Call activity controls the agent's mark at work; taking over and keeping an
 // agent's recording alive still follow the page's driver.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { browserRig } from "./browser-rig.js";
 import { agent, codeOf, through } from "./rig.js";
 import { handleIn, open } from "./tools-rig.js";
 
-it.effect("the working banner ends two seconds after the last call without giving up the tab", () =>
+it.effect("an agent shows at work until two seconds after its last call, and keeps the tab", () =>
   Effect.gen(function* () {
     const r = yield* browserRig;
     const { tab } = yield* open(r, agent("own"));
@@ -18,13 +18,14 @@ it.effect("the working banner ends two seconds after the last call without givin
       tab,
       Effect.gen(function* () {
         yield* TestClock.adjust("30 seconds");
-        return drivingLine(yield* r.browser.tab(tab));
+        return yield* r.browser.tab(tab);
       }),
     );
     yield* TestClock.adjust("2 seconds");
-    expect(during?.tone).toBe("agent");
-    expect(drivingLine(yield* r.browser.tab(tab))).toBeUndefined();
-    expect((yield* r.browser.tab(tab)).driver.kind).toBe("agent");
+    expect(during.agentAt).toBe("acting");
+    const after = yield* r.browser.tab(tab);
+    expect(after.agentAt).toBe("working");
+    expect(drivingLine(after)?.tone).toBe("agent");
   }),
 );
 

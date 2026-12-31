@@ -6,7 +6,7 @@
 // reaches it, marked as Browser's input would be: before any of the page's
 // own handlers run, as in Chromium.
 import { afterEach, expect, test } from "vitest";
-import { LANDED, LANDED_ON, NOTE_LANDING } from "../src/devtools/functions.js";
+import { LANDED, LANDED_ON, NOTE_LANDING, STOP_LANDING } from "../src/devtools/functions.js";
 
 type Listener = (event: unknown) => void;
 const run = (source: string) =>
@@ -14,10 +14,12 @@ const run = (source: string) =>
 const noteLanding = run(NOTE_LANDING);
 const landed = run(LANDED);
 const landedOn = run(LANDED_ON);
+const stopLanding = run(STOP_LANDING);
 const KEY = Symbol.for("browser.landed");
 
 const frames: HTMLIFrameElement[] = [];
 afterEach(() => {
+  stopLanding(undefined);
   for (const frame of frames.splice(0)) frame.remove();
 });
 
@@ -35,6 +37,10 @@ function page(html: string) {
   // Browser's listener is kept to be called as Chromium would call it.
   view.addEventListener = ((kind: string, listener: Listener) =>
     browsers.push({ kind, listener })) as typeof view.addEventListener;
+  view.removeEventListener = ((kind: string, listener: Listener) => {
+    const at = browsers.findIndex((each) => each.kind === kind && each.listener === listener);
+    if (at >= 0) browsers.splice(at, 1);
+  }) as typeof view.removeEventListener;
   for (const kind of ["mousemove", "mousedown"])
     add(
       kind,
@@ -52,7 +58,7 @@ function page(html: string) {
     element.dispatchEvent(new view.MouseEvent(type, { bubbles: true, composed: true }));
   /** Each watched press's answer as the page decided it. */
   const answers = () =>
-    ((view as unknown as Record<symbol, { answers: unknown[] }>)[KEY]?.answers ?? []).map(
+    ((window as unknown as Record<symbol, { answers: unknown[] }>)[KEY]?.answers ?? []).map(
       (answer) =>
         answer === true
           ? true
@@ -60,7 +66,9 @@ function page(html: string) {
             ? "body"
             : (answer as { hit: Element }).hit,
     );
-  return { view, doc, press, answers };
+  /** How many of Browser's listeners the page's window has. */
+  const listening = () => browsers.length;
+  return { view, doc, press, answers, listening };
 }
 
 test("a press that reached its button is reached, though the button's handler then changes what it holds", () => {
@@ -154,4 +162,42 @@ test("a hover is decided by its first move alone", () => {
   press(doc.getElementById("p") as HTMLElement, "mousemove");
   press(doc.getElementById("p") as HTMLElement);
   expect(answers()).toEqual([true]);
+});
+
+test("an operation's end ends its own watch, in a frame's window too: the person's next press isn't heard, and nothing is kept", () => {
+  const { doc, press, answers, listening } = page('<button id="b">Count</button>');
+  const button = doc.getElementById("b") as HTMLElement;
+  noteLanding.call(button, button, "press", "one");
+  press(button);
+  expect(landed.call(button)).toBeNull();
+  // Called in Browser's world, whose window isn't the frame's.
+  stopLanding("one");
+  // The listener goes too: what it closes over would keep the button's view.
+  expect(listening()).toBe(0);
+  expect(KEY in window).toBe(false);
+  press(doc.body);
+  expect(answers()).toEqual([]);
+});
+
+test("the end of an earlier operation leaves the next one's watch: its miss is still told", () => {
+  const { doc, press, listening } = page('<button id="b">Count</button>');
+  const button = doc.getElementById("b") as HTMLElement;
+  noteLanding.call(button, button, "press", "one");
+  noteLanding.call(button, button, "press", "two");
+  // The next watch took the first's place.
+  expect(listening()).toBe(1);
+  stopLanding("one");
+  press(doc.body);
+  expect(landed.call(button)).toEqual({ press: 1, of: 1, body: true });
+});
+
+test("a watch in a frame that went on to another site ends too, though its window takes no more calls", () => {
+  const { view, doc } = page('<button id="b">Sign in</button>');
+  const button = doc.getElementById("b") as HTMLElement;
+  noteLanding.call(button, button, "press", "one");
+  view.removeEventListener = () => {
+    throw new DOMException("Blocked a frame", "SecurityError");
+  };
+  expect(() => stopLanding("one")).toThrow("Blocked a frame");
+  expect(KEY in window).toBe(false);
 });

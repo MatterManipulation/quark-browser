@@ -1,11 +1,14 @@
 // How an agent reads a page: Matter's outline into short refs, a small first
 // view, a subtree, the text or the whole tree in pages, and what changed.
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import type { Line } from "../src/outline.js";
 import {
   changes,
   firstView,
   found,
+  naming,
+  nodeNamed,
+  noNames,
   OUT_OF_VIEW,
   pageText,
   subtree,
@@ -70,6 +73,20 @@ test("short refs are numbered once each, never again, and name an element only o
   small.short(3);
   expect(small.node("e1")).toBeUndefined();
   expect(small.node("e3")).toBe(3);
+});
+
+test("what a read shows of a page with more elements than names are kept can be acted on, and other pages' names stay", () => {
+  const [, other] = naming(noNames, "other", (refs) => [refs.short(1)]);
+  const huge = Array.from({ length: 50 }, (_, at): Line => {
+    return { depth: 0, role: "button", label: `"Act ${at}"`, node: 100 + at };
+  });
+  const [first, names] = naming(other, "p", (refs) => firstView(huge, refs, 60), 20);
+  expect(first.lines).toEqual(['e2 button "Act 0"', 'e3 button "Act 1"', 'e4 button "Act 2"']);
+  expect(nodeNamed(names, "p", "e2")).toBe(100);
+  expect(nodeNamed(names, "other", "e1")).toBe(1);
+  // What comes next goes on from the last name shown.
+  const [next] = naming(names, "p", (refs) => viewFrom(huge, refs, first.next as number, 60), 20);
+  expect(next.lines[0]).toBe('e5 button "Act 3"');
 });
 
 test("the first view is what is in view in order: headings, what can be acted on, and its words", () => {
@@ -263,6 +280,29 @@ test("a long line is cut between words, never inside a word or a link, a footnot
     expect(piece.split("[linked").length).toBe(piece.split(/\]\(e\d+\)/).length);
   }
   expect(read.join(" ")).toBe(words);
+});
+
+test("a very long line is cut without looking through all the rest of it at each cut", () => {
+  const looked: number[] = [];
+  const matchAll = vi.spyOn(String.prototype, "matchAll").mockImplementation(function (
+    this: string,
+    pattern: RegExp,
+  ) {
+    looked.push(this.length);
+    return RegExp.prototype[Symbol.matchAll].call(pattern, this);
+  });
+  const log = "value [ here ".repeat(500).trim();
+  const link = { node: 7, name: "w".repeat(200) };
+  const lines: Line[] = [
+    { depth: 0, role: "text", label: JSON.stringify(log) },
+    { depth: 0, role: "text", label: '"linked"', parts: ["a ".repeat(230), link, " and on"] },
+  ];
+  const read = firstView(lines, pageRefs().page("p"), 100_000).lines;
+  matchAll.mockRestore();
+  expect(Math.max(...looked)).toBeLessThanOrEqual(1_000);
+  expect(read.join(" ")).toContain(log);
+  // A link over the cut stays whole.
+  expect(read.at(-1)).toBe(`[${link.name}](e1) and on`);
 });
 
 test("a closed dropdown of many options is one line of the first view, which counts them; asked for, they are all read", () => {

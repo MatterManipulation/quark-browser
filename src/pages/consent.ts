@@ -2,6 +2,7 @@
 // and their answers say. A card stands on what it asks about: it is run as a
 // stage (`enter.ts`), so it closes when that ends and a late answer goes
 // nowhere; what it answers is decided again before it is used.
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Ref from "effect/Ref";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -9,7 +10,7 @@ import { siteName } from "../addresses.js";
 import { ConsentDeclined, PageChanged, SiteDenied } from "../failures.js";
 import type { ConsentEntry } from "../policy.js";
 import { type Change, changeNeeds, type Needs, type Pass, siteNeeds } from "./authority.js";
-import { answersChanged, configure, type Inner } from "./inner.js";
+import { answersAllow, answersChanged, configure, type Inner, siteKey } from "./inner.js";
 import type { WebAgent } from "./model.js";
 import { type PageRecord, type Surface, until } from "./surface.js";
 
@@ -17,8 +18,6 @@ import { type PageRecord, type Surface, until } from "./surface.js";
  * always, not now (this request refused, remembered for the run only), or,
  * asked again after a Not now in this run, block (kept, as Sites lists it). */
 export type SiteAnswer = "task" | "always" | "notNow" | "block";
-
-const runKey = (profile: string, site: string) => `${profile} ${site}`;
 
 const declined = (agent: WebAgent, what: string, site: string) =>
   new ConsentDeclined({ agent: agent.name, what, site: siteName(site) });
@@ -61,7 +60,8 @@ export const askEach = (
 
 /** Asks the person whether `agent` may work on `site`: for its task, always,
  * or not now; once they said Not now to it in this run, the card offers to
- * block it in Always allow's place. */
+ * block it in Always allow's place. The card closes once they always allow
+ * the site elsewhere: its agent asks anew, as its mode then says. */
 export const askSite = (
   inner: Inner,
   agent: WebAgent,
@@ -71,8 +71,10 @@ export const askSite = (
 ) =>
   Effect.gen(function* () {
     yield* logCard(inner, agent, site, "site");
-    const again = (yield* Ref.get(inner.notNow)).has(runKey(profile, site));
-    const picked = yield* inner.person.pick({
+    const again = (yield* Ref.get(inner.notNow)).has(siteKey(profile, site));
+    const close = yield* Deferred.make<void>();
+    yield* Ref.update(inner.siteCards, (all) => new Map(all).set(close, siteKey(profile, site)));
+    const card = inner.person.pick({
       title: `Let ${agent.name} work on ${siteName(site)}?`,
       summary: "Can click, type and open pages on this site.",
       rows: [
@@ -84,6 +86,14 @@ export const askSite = (
       declineLabel: "Not now",
       deliberate: true,
     });
+    const picked = yield* Effect.raceFirst(
+      card,
+      Effect.andThen(Deferred.await(close), Effect.fail(new PageChanged())),
+    ).pipe(
+      Effect.ensuring(
+        Ref.update(inner.siteCards, (all) => new Map([...all].filter(([each]) => each !== close))),
+      ),
+    );
     if (picked === "confirm") return "task" satisfies SiteAnswer;
     return again ? ("block" satisfies SiteAnswer) : ("always" satisfies SiteAnswer);
   }).pipe(Effect.catchTag("DECLINED", () => Effect.succeed<SiteAnswer>("notNow")));
@@ -111,12 +121,13 @@ export const keep = (
       return;
     }
     if (answer === "notNow") {
-      yield* Ref.update(inner.notNow, (all) => new Set(all).add(runKey(profile, site)));
+      yield* Ref.update(inner.notNow, (all) => new Set(all).add(siteKey(profile, site)));
       return yield* declined(agent, what, site);
     }
     yield* inner.grants.set(profile, site, "agents", answer === "always");
+    if (answer === "always") return yield* answersAllow(inner, siteKey(profile, site));
     yield* answersChanged(inner);
-    if (answer === "block") return yield* new SiteDenied({ site: siteName(site) });
+    return yield* new SiteDenied({ site: siteName(site) });
   });
 
 /** What `agent` needs to open `url` in `profile`, as things stand now. */
