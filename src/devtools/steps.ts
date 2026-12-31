@@ -38,6 +38,7 @@ import {
   PREPARE_ACT,
   SELECT_VALUES,
   SELECT_WORD,
+  STOP_LANDING,
   VALUE_FORMS,
   WAIT_FOR,
   WATCH_QUIET,
@@ -127,6 +128,7 @@ const checkTarget = Effect.fn(function* (
     checks.disabled === true,
     checks.picksFile === true,
     checks.judging ?? null,
+    link.objects,
   ]);
   if (verdict === "covered" && hit !== undefined && over) {
     const by = yield* coveredBy(link, hit, over);
@@ -383,6 +385,15 @@ const reaching = <A, E, R>(link: Link, aimed: Aimed, mouseInput: Effect.Effect<A
         return yield* new LandedElsewhere(missed);
       });
 };
+
+/** Lets the page free the objects an operation resolved (`Link.objects`), and
+ * ends its landing watch, by the same name. */
+export const letGo = Effect.fn(function* (link: Link, objects: string) {
+  yield* link.send("Runtime.releaseObjectGroup", { objectGroup: objects });
+  const { world } = yield* link.mirror;
+  if (world !== undefined)
+    yield* evaluate(link, `(${STOP_LANDING})("${objects}")`, { contextId: world });
+});
 
 const press = Effect.fn(function* (link: Link, at: Point, extra: Record<string, unknown> = {}) {
   yield* mouse(link, "mousePressed", at, { button: "left", clickCount: 1, ...extra });

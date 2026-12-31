@@ -133,6 +133,9 @@ const dialogOpened = (surface: Surface) =>
     Effect.andThen(Effect.fail(new DialogOpened())),
   );
 
+/** How many links were made in this run: each names its page objects its own. */
+let links = 0;
+
 /** A link to the page that sends each command for `revisionOf` the page;
  * `refused` says what Matter's refusal of one is to the sender. */
 export const linkTo = (
@@ -158,6 +161,7 @@ export const linkTo = (
     ),
   mirror: Ref.get(surface.mirror),
   remember: remember(surface),
+  objects: `browser-${++links}`,
   dialogOpened: dialogOpened(surface),
   drawn: SubscriptionRef.get(surface.record).pipe(Effect.map(drawnOf)),
 });
