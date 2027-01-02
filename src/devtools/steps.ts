@@ -342,6 +342,12 @@ export const waitText = Effect.fn(function* (link: Link, until: WebWait, ms: num
   return done === true;
 });
 
+/** Waits until the page has drawn a frame, which it does only where a window draws it. */
+export const frame = (link: Link) =>
+  evaluate(link, "new Promise((on) => requestAnimationFrame(() => requestAnimationFrame(on)))", {
+    awaitPromise: true,
+  });
+
 /** One input event, answered once the page took it, or refused as a dialog
  * it opened holds the page. It is never taken back, whoever stops waiting: a
  * page may answer late or never, and Matter takes nothing more from Browser,

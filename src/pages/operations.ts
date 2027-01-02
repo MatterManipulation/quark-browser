@@ -16,11 +16,12 @@ import {
   passkeyElsewhere,
   upload,
 } from "./acting.js";
+import { icon } from "./icon.js";
 import { apply, change, type Inner, need } from "./inner.js";
 import { carry, mark } from "./marking.js";
 import type { WebControl } from "./model.js";
 import { go, navigate } from "./navigating.js";
-import { capture, find, logs, ownPicture, snapshot, waitFor, zoom } from "./reading.js";
+import { capture, find, framed, logs, ownPicture, snapshot, waitFor, zoom } from "./reading.js";
 import { agentRecord, inspect, record, stopped } from "./recording.js";
 import { syncCards } from "./requests.js";
 import { agentResize, fit, resize } from "./sizing.js";
@@ -74,6 +75,8 @@ export const makeOperations = (inner: Inner) => ({
   snapshot: bound(inner, snapshot),
   capture: bound(inner, capture),
   picture: bound(inner, ownPicture),
+  icon: bound(inner, icon),
+  framed: bound(inner, framed),
   waitFor: bound(inner, waitFor),
   logs: bound(inner, logs),
   find: bound(inner, find),

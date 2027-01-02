@@ -1,4 +1,4 @@
-import { Call, defineQuark, implement } from "@matter/sdk/backend";
+import { Call, defineQuark, implement, State } from "@matter/sdk/backend";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -9,8 +9,9 @@ import { addressOf, destinationOf } from "./addresses.js";
 import { makeAgentTools } from "./agents/tools.js";
 import { Browser } from "./browser.js";
 import { PageCore } from "./core.js";
+import { describedTab } from "./described.js";
 import { AddressRefused } from "./failures.js";
-import { describedTab, followTabs, foundTabs, TabGluon } from "./gluon.js";
+import { followTabs, foundTabs, TabGluon } from "./gluon.js";
 import { Grants } from "./grants.js";
 import { History } from "./history.js";
 import type { OwnActor } from "./pages/model.js";
@@ -133,6 +134,15 @@ const windowService = ({ browser, grants, history }: Parts) => {
     removeDownload: ({ id }) => downloads.remove(id),
     cancelDownload: ({ id }) => downloads.cancel(id),
     saveDownload: ({ id, path }) => downloads.save(id, path),
+    watch: Effect.fn(function* ({ id }) {
+      const drawn = yield* State.memory(browserService.watch, false);
+      return { state: drawn, work: browser.watched(id, drawn.set) };
+    }),
+    icon: Effect.fn(function* ({ id, icon }) {
+      const { handle } = yield* browser.tab(id);
+      const data = handle && (yield* pages.icon(handle, icon));
+      return data ? { data } : {};
+    }),
     picture: ({ id }) => browser.picture(id),
     savePicture: ({ id, path }) => browser.savePicture(id, path),
     inspect: ({ id, open }) => browser.inspect(id, open),

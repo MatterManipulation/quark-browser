@@ -96,6 +96,8 @@ const tabSchema = Schema.Struct({
     Schema.Struct({ state: Schema.Literal("asleep") }),
     Schema.Struct({ state: Schema.Literal("failed"), problem: problemSchema }),
   ]),
+  /** It goes on loading, but nothing its content needs is still to come. */
+  usable: Schema.optionalKey(Schema.Literal(true)),
   back: Schema.Boolean,
   forward: Schema.Boolean,
   /** Zoom as a factor, 1 at 100%. */
@@ -172,6 +174,8 @@ const tabSchema = Schema.Struct({
   /** An agent's call is under way here, or one ended lately, whoever drives
    * the tab: its page keeps a place out of sight, to go on drawing. */
   worked: Schema.optionalKey(Schema.Literal(true)),
+  /** A phone's page shows this tab: its page keeps a place out of sight too. */
+  watched: Schema.optionalKey(Schema.Literal(true)),
   /** The agent that drives it at work: acting now (a call under way, or
    * just ended), or working (it acted lately). */
   agentAt: Schema.optionalKey(Schema.Union([Schema.Literal("acting"), Schema.Literal("working")])),

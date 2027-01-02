@@ -20,7 +20,7 @@ import { PageSurface } from "./surface.js";
 /**
  * Where a tab's page has a place in a window: in front; out of sight, drawn
  * but unseen and out of the person's reach, while an agent drives it or works
- * in it, or it records, behind the tab in front; or nowhere. A page that didn't load has
+ * in it, a phone's page shows it, or it records, behind the tab in front; or nowhere. A page that didn't load has
  * none: Browser's error page stands in its place.
  */
 export function pagePlace(
@@ -30,7 +30,9 @@ export function pagePlace(
   if (!tab.handle || tab.loadFailed) return undefined;
   if (tab.id === front?.id) return "front";
   // A recording goes on drawing behind the tab in front, or its video freezes.
-  return tab.driver.kind === "agent" || tab.worked || tab.recording ? "out-of-sight" : undefined;
+  return tab.driver.kind === "agent" || tab.worked || tab.watched || tab.recording
+    ? "out-of-sight"
+    : undefined;
 }
 
 /** The room left around a page laid out at a size of its own. */

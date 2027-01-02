@@ -7,8 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "@effect/vitest";
 import { WebFailed } from "@matter/sdk";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
 import { browserRig } from "./browser-rig.js";
 import { agent, codeOf, through } from "./rig.js";
 import { calls, handleIn, open } from "./tools-rig.js";
@@ -149,6 +152,37 @@ it.effect(
 );
 
 it.effect(
+  "a phone's picture refused once, as of a page that stayed awake while no window drew it, is taken again; the desk's isn't",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* browserRig;
+      const id = yield* r.tab();
+      const refusals = yield* Ref.make(1);
+      r.knobs.capturing = Ref.getAndUpdate(refusals, (left) => left - 1).pipe(
+        Effect.flatMap((left) =>
+          left > 0
+            ? Effect.fail(
+                new WebFailed({ reason: "WEB_CAPTURE_TIMEOUT", description: "No frame came." }),
+              )
+            : Effect.void,
+        ),
+      );
+      expect(yield* codeOf(r.browser.picture(id))).toBe("WEB_FAILED");
+      const drawn = yield* Deferred.make<void>();
+      const watching = yield* Effect.forkChild(
+        r.browser.watched(id, (is) => (is ? Deferred.succeed(drawn, undefined) : Effect.void)),
+      );
+      yield* Deferred.await(drawn);
+      yield* Ref.set(refusals, 1);
+      expect(yield* r.browser.picture(id)).toEqual({ png: PNG.data });
+      // One Matter goes on refusing, as with its window covered, fails.
+      yield* Ref.set(refusals, 2);
+      expect(yield* codeOf(r.browser.picture(id))).toBe("WEB_FAILED");
+      yield* Fiber.interrupt(watching);
+    }),
+);
+
+it.effect(
   "the person saves a picture of a page where they chose, as Matter takes it; a place that isn't one, or a picture Matter can't take, saves nothing",
   () =>
     Effect.gen(function* () {
@@ -195,5 +229,42 @@ it.effect(
       ).toMatchObject({ userGesture: true, awaitPromise: true });
       expect(yield* r.pages.floatVideo(handle)).toBe(false);
       expect(yield* codeOf(r.pages.floatVideo(handle))).toBe("NO_VIDEO");
+    }),
+);
+
+it.effect(
+  "a phone's picture of a tab waits for the page to draw what was done in it, and comes all the same where it doesn't",
+  () =>
+    Effect.gen(function* () {
+      const r = yield* browserRig;
+      const id = yield* r.tab();
+      const drawn = yield* Deferred.make<void>();
+      const watching = yield* Effect.forkChild(
+        r.browser.watched(id, (is) => (is ? Deferred.succeed(drawn, undefined) : Effect.void)),
+      );
+      yield* Deferred.await(drawn);
+      // A page behind another draws about once a second.
+      let draws: Effect.Effect<unknown> = Effect.sleep("900 millis");
+      r.core.knobs.instead = ({ params }) =>
+        String(params.expression).includes("requestAnimationFrame")
+          ? Effect.as(draws, { result: {} })
+          : undefined;
+      const slow = yield* Effect.forkChild(r.browser.picture(id));
+      yield* TestClock.adjust("899 millis");
+      expect(r.core.captures).toHaveLength(0);
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Fiber.join(slow)).toEqual({ png: PNG.data });
+      draws = Effect.never;
+      // A picture saved at the desk waits for nothing.
+      const folder = mkdtempSync(join(tmpdir(), "browser-picture-"));
+      yield* r.browser.savePicture(id, join(folder, "page.png"));
+      expect(existsSync(join(folder, "page.png"))).toBe(true);
+      rmSync(folder, { recursive: true, force: true });
+      const undrawn = yield* Effect.forkChild(r.browser.picture(id));
+      yield* TestClock.adjust("3 seconds");
+      expect(yield* Fiber.join(undrawn)).toEqual({ png: PNG.data });
+      // No phone shows it: a picture is taken at once, as at the desk.
+      yield* Fiber.interrupt(watching);
+      expect(yield* r.browser.picture(id)).toEqual({ png: PNG.data });
     }),
 );

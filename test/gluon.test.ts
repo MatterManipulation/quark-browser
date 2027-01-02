@@ -1,7 +1,8 @@
 // A tab as Matter's gluon reads it: its title and how it is now, which
 // tabs a search finds, and which held tabs Matter is told changed.
 import { describe, expect, test } from "vitest";
-import { changedTabs, describedTab, foundTabs } from "../src/gluon.js";
+import { describedTab } from "../src/described.js";
+import { changedTabs, foundTabs } from "../src/gluon.js";
 import type { TabView } from "../src/view.js";
 import { CLAUDE, DEFAULT_ID } from "./identities.js";
 

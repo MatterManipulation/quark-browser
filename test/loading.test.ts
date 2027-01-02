@@ -37,7 +37,7 @@ it.effect("a page with a picture that never answers is read 3 s after it is pars
     expect(again.ms).toBeLessThan(500);
     expect(again.answer).toContain(STILL);
     // The person's window goes on showing it loading.
-    expect((yield* r.browser.tab(tab)).state).toEqual({ state: "loading" });
+    expect(yield* r.browser.tab(tab)).toMatchObject({ state: { state: "loading" }, usable: true });
   }),
 );
 

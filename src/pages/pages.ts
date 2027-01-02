@@ -29,6 +29,7 @@ import { siteNeeds } from "./authority.js";
 import { needsToOpen } from "./consent.js";
 import { consentToOpen } from "./enter.js";
 import { gone, heard } from "./heard.js";
+import { dropIcons } from "./icon.js";
 import {
   answersAllow,
   answersChanged,
@@ -234,13 +235,14 @@ const answer = (
     ),
   );
 
-/** Clears a profile's data in Matter, and the person's answers about its
+/** Clears a profile's data in Matter, its icons, and the person's answers about its
  * sites: answers that couldn't be forgotten fail the clearing, since what the
  * person cleared would still be allowed. */
 const clearProfile = (inner: Inner, profile: WebProfile) =>
   inner.core
     .clearProfile(profile)
     .pipe(
+      Effect.andThen(dropIcons(inner, profile.id)),
       Effect.andThen(inner.grants.forgetProfile(profile.id)),
       Effect.andThen(answersChanged(inner)),
     );
@@ -260,6 +262,7 @@ const make = Effect.gen(function* () {
     theme: yield* Ref.make<{ readonly backdrop?: string }>({}),
     downloads: yield* Ref.make<DownloadsBy>(new Map()),
     notNow: yield* Ref.make<ReadonlySet<string>>(new Set()),
+    icons: new Map(),
     identity: yield* Ref.make<ChromeIdentity | undefined>(undefined),
   };
 

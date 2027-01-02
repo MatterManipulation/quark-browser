@@ -103,7 +103,7 @@ function Working({
 }
 
 /** Mounted only while the log shows, so `useNow()` doesn't tick while it doesn't. */
-function AgentLog({ log }: { log: TabView["log"] }) {
+export function AgentLog({ log }: { log: TabView["log"] }) {
   const now = useNow();
   return (
     <ol className="browser-agent-log">

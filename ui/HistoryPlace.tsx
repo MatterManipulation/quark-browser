@@ -3,7 +3,17 @@
 import { problemOf } from "@matter/sdk";
 import type { PlaceProps } from "@matter/sdk/window";
 import { useCall, useLive, useNavigate, useRead, useWindowName } from "@matter/sdk/window";
-import { Button, ListState, MenuField, ProblemNotice, SearchField, Tooltip } from "@matter/ui";
+import {
+  Button,
+  ListState,
+  MenuField,
+  ProblemNotice,
+  SearchField,
+  Tooltip,
+  useInHand,
+  useSidebar,
+  WindowDock,
+} from "@matter/ui";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { shownAddress, titleOf } from "../src/addresses.js";
 import type { Visited } from "../src/history.js";
@@ -42,6 +52,7 @@ interface Listing {
 
 export function HistoryPlace({ params }: PlaceProps<typeof views, "history">) {
   const navigate = useNavigate<typeof views>();
+  const { picked } = useSidebar();
   const profiles = useLive(browserService.view, (view) => view.profiles) ?? [];
   const forgetPageCall = useCall(browserService.forgetPage);
   const openCall = useCall(browserService.open);
@@ -118,15 +129,22 @@ export function HistoryPlace({ params }: PlaceProps<typeof views, "history">) {
     else days.push({ day, pages: [page] });
   }
 
+  // In the hand the search is the bar's.
+  const phone = useInHand();
+  const search = (
+    <SearchField
+      className="browser-history-search"
+      label="Search history"
+      value={query}
+      onValue={setQuery}
+    />
+  );
+
   return (
-    <div className="browser-history">
+    <div className="browser-history" data-phone={phone ? "" : undefined}>
+      {phone && <WindowDock label="History">{search}</WindowDock>}
       <div className="browser-history-head">
-        <SearchField
-          className="browser-history-search"
-          label="Search history"
-          value={query}
-          onValue={setQuery}
-        />
+        {!phone && search}
         {profiles.length > 1 && (
           <MenuField
             className="browser-history-profile"
@@ -179,7 +197,9 @@ export function HistoryPlace({ params }: PlaceProps<typeof views, "history">) {
                               url: page.url,
                               profile: listing.profile,
                             });
-                            if (opened.ok) navigate("browse", { tab: opened.value.id });
+                            if (!opened.ok) return;
+                            navigate("browse", { tab: opened.value.id });
+                            picked();
                           } catch (error) {
                             setProblem(problemOf(error));
                           }
